@@ -105,6 +105,21 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("the optional check adds nothing else",
           {f["check"] for f in opted_in} - {f["check"] for f in default_run} == {"lonely-tag"})
 
+    # overgrown descriptions: the live store had 84 over 500 characters on 2026-12-07,
+    # each one an update that appended news instead of rewriting the description
+    s.write(content="Body.", description="x" * (lint.DESCRIPTION_LIMIT + 1),
+            agent="claude", namespace="shared", name="bloated", tags=["network"])
+    s.write(content="Body.", description="y" * lint.DESCRIPTION_LIMIT,
+            agent="claude", namespace="shared", name="at-limit", tags=["network"])
+    long_found = lint.check_long_description(s.dump())
+    check("finds a description over the limit", names_for(long_found, "long-description") == {"bloated"})
+    check("a description at the limit is not flagged", "at-limit" not in names_for(long_found, "long-description"))
+    check("an overgrown description is hygiene, not broken",
+          all(f["severity"] == "hygiene" for f in long_found))
+    check("the default run includes it", "bloated" in names_for(lint.run(s.dump()), "long-description"))
+    s.delete("shared", "bloated", agent="claude")
+    s.delete("shared", "at-limit", agent="claude")
+
     # ordering and summary
     check("worst findings come first", findings[0]["severity"] == "broken")
     summary = lint.summarize(findings)

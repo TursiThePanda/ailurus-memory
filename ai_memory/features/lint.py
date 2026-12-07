@@ -12,7 +12,8 @@ agent, with the user watching) decides.
 Findings carry a severity so a caller can show the important ones first:
   "broken"  — provably wrong now (a link to a record that does not exist)
   "stale"   — the record says of itself that it is unfinished
-  "hygiene" — untagged, orphan tags: nothing is wrong, it just decays
+  "hygiene" — untagged, orphan tags, overgrown descriptions: nothing is wrong, it
+              just decays
 """
 from __future__ import annotations
 
@@ -41,6 +42,12 @@ LINK_PLACEHOLDERS = frozenset({
 SUGGEST_CUTOFF = 0.8
 
 HEADING_RE = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
+
+# How long a description may grow before it is reported. The guidance agents are given
+# is "under ~300 characters"; the check fires a little above that, so a description
+# that is merely thorough stays quiet and only one that has turned into a log speaks.
+DESCRIPTION_TARGET = 300
+DESCRIPTION_LIMIT = 400
 
 # Facts that rot: an address, a port, a version. A record that holds none of these —
 # a decision, a preference, why something was chosen — can sit for years and stay
@@ -328,6 +335,38 @@ def check_unstructured(records: list[dict], *, min_chars: int = 12_000) -> list[
     return out
 
 
+def check_long_description(records: list[dict], *,
+                           max_chars: int = DESCRIPTION_LIMIT) -> list[dict]:
+    """Descriptions that have grown into a changelog.
+
+    The description rides along with every search hit and every list entry, so its
+    length is paid on every lookup, by every agent, whether or not the record is the
+    one they wanted. The body is paid for only when somebody reads it.
+
+    The failure this exists for, measured on the live store 2026-12-07: 247 records,
+    124k characters of descriptions, 84 of them over 500 and the longest at 4,669.
+    Nobody wrote them long -- each update appended the latest news (a release, a
+    commit, "Before: ...") to the description instead of rewriting it, and a search
+    with ten hits came back at 10-15k characters before a single record was opened.
+
+    The fix is always the same and safe to make without asking: move the history into
+    the body under a `##` heading and rewrite the description to what the record is,
+    its current state, and where to read on.
+    """
+    out = []
+    for r in records:
+        desc = (r.get("description") or "").strip()
+        if len(desc) <= max_chars:
+            continue
+        out.append(_finding(
+            "hygiene", "long-description", r["namespace"], r["name"],
+            f"description is {len(desc)} characters and is returned with every search "
+            f"hit and list entry -- rewrite it to under ~{DESCRIPTION_TARGET} (what it "
+            f"is, current state, where to read on) and move history into the body "
+            f"under a `##` heading"))
+    return out
+
+
 def check_unread(records: list[dict], *, min_age_days: int = UNREAD_AFTER_DAYS,
                  since: str | None = None, now: datetime | None = None) -> list[dict]:
     """Records no agent has opened since read counting began.
@@ -366,7 +405,8 @@ def check_unread(records: list[dict], *, min_age_days: int = UNREAD_AFTER_DAYS,
 
 
 CHECKS = (check_links, check_pending, check_tags, check_empty, check_unverified,
-          check_unsourced_numbers, check_unread, check_unstructured)
+          check_unsourced_numbers, check_unread, check_unstructured,
+          check_long_description)
 OPTIONAL_CHECKS = (check_lonely_tags,)
 
 

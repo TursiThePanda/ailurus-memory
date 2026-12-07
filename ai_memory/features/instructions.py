@@ -67,6 +67,10 @@ HOW TO USE IT
    over creating a second one on the SAME subject, but split a record when an update
    would add a second subject or push it past ~12k characters. Keep the text above the
    first ## heading to a short status: it is returned with every section read.
+   Keep the DESCRIPTION under ~300 characters — what the subject is, its current
+   state, where to read on. It rides along with every search hit and list entry, so
+   on an update REWRITE it to the current state; never append news, versions or
+   history to it (those go in the body under a ## heading).
    Delete what no longer holds (memory_delete) — a memory full of stale entries does
    harm.
    Tag every record. memory_tags returns the existing tags — use them. If none fits,

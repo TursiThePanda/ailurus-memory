@@ -4,6 +4,22 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [Unreleased]
+
+### Added
+- **`memory_lint` flags overgrown descriptions** (`long-description`, hygiene). A
+  description comes back with every search hit and list entry, so its length is paid on
+  every lookup. Agents kept appending news to it on each update until some reached
+  4,000+ characters. Anything over 400 characters is now flagged, with a hint to rewrite
+  it to under ~300 (what the subject is, its current state, where to read on) and move
+  the history into the body under a `##` heading. With upkeep on, it is a `safe` fix the
+  agent does on its own.
+
+### Changed
+- The server instructions and the `memory_write` / `memory_update` tool descriptions now
+  tell agents to keep descriptions under ~300 characters and to rewrite them on an
+  update instead of appending to them.
+
 ## [1.6.2] — 2026-11-17
 
 ### Changed

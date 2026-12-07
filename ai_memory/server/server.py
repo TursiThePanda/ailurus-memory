@@ -221,6 +221,10 @@ def memory_write(content: str, description: str, namespace: str | None = None,
     Tags must already exist — memory_tags returns the list. You may create a new tag
     only after the user approves it, and you must name it in `new_tags`.
 
+    Keep `description` under ~300 characters: what the subject is, its current state,
+    where to read on. It is returned with every search hit and list entry; history
+    and version lists belong in `content` under a `##` heading.
+
     If the new record looks like one that already exists, the result carries a
     `similar` list. The write still happened — read it as "go and check", and if the
     two really are the same subject, fold them together with memory_update and delete
@@ -245,7 +249,10 @@ def memory_update(namespace: str, name: str, content: str | None = None,
                   tags: list[str] | None = None,
                   new_tags: list[str] | None = None) -> dict:
     """Update an existing memory (including a foreign or shared one). Records you as
-    updated_by; the history is kept. The same tag rules as memory_write apply."""
+    updated_by; the history is kept. The same tag rules as memory_write apply.
+
+    When the state changes, rewrite `description` to the current state (under ~300
+    characters) rather than appending the news to it."""
     _enforce(namespace, "w")
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
                        content=content, description=description, type=type,

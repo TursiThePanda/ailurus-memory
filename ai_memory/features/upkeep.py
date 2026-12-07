@@ -9,7 +9,7 @@ about it, and remembers what was decided so nobody is asked twice.
 Each open item carries a `fix`:
   safe      -- the agent fixes it on its own, as part of its work (a broken link with
                an obvious target, missing tags or description, a long record without
-               headings). Every edit lands in history and can be reverted.
+               headings, a description grown into a log). Every edit lands in history and can be reverted.
   ask_user  -- a judgement about the owner's facts: are these two records one subject,
                is this still true, should this go. The agent raises it ONLY when the
                user brings up that subject (the owner's decision, 2026-11-17).
@@ -57,6 +57,7 @@ FIX_BY_CHECK = {
     "no-description": "safe",
     "echo-description": "safe",
     "unstructured": "safe",
+    "long-description": "safe",
     "empty": "ask_user",
     "pending": "ask_user",
     "unverified": "ask_user",
