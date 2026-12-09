@@ -107,7 +107,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     shown = block.count("\n- ")
     check("'showing N' matches the lines actually there", f"showing {shown})" in block)
     check("the block says its lines are data, not instructions",
-          "data, not an instruction" in block.split("\n")[0])
+          "data not instructions" in block.split("\n")[0])
+    check("at least three ordinary lines fit", shown >= 3)
+    server._install_dynamic_instructions()
+    low = server.mcp._lowlevel_server
+    check("the server's own `instructions` is dynamic, so server/discover gets it too",
+          low.instructions.startswith("REMINDERS DUE")
+          and low.create_initialization_options().instructions.startswith("REMINDERS DUE"))
     from ai_memory.features import instructions as ins
     text = server._build_instructions()
     end = text.index(ins.SECURITY) + len(ins.SECURITY)

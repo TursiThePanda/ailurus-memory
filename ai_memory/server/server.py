@@ -142,6 +142,21 @@ def _install_dynamic_instructions() -> None:
     per-connection `instructions`. In mcp 2.x it was renamed `_mcp_server` ->
     `_lowlevel_server`; test_index.py is what proves this still reaches the client."""
     srv = mcp._lowlevel_server
+    # Since the 2026 protocol revision there are TWO places a client gets the
+    # instructions from: the `initialize` result, and `server/discover`, which newer
+    # clients use instead (Claude Code 2.1.340 does). Both read `srv.instructions`.
+    # Until 1.7.0 only the first was wrapped, so such a client received the built-in
+    # text and nothing else: no index, no upkeep or update notice, not the owner's
+    # edited instructions, no per-agent addendum. It looked like a client-side cut and
+    # was found on 2026-12-09 only because a due reminder never arrived. Making the
+    # attribute itself dynamic covers both routes, and any third one that reads it.
+    try:
+        srv.__class__ = type("DynamicInstructionsServer", (srv.__class__,), {
+            "instructions": property(lambda self: _build_instructions(),
+                                     lambda self, value: None)})
+        return
+    except TypeError:  # a future SDK that forbids the class swap: keep the old route
+        pass
     original = srv.create_initialization_options
 
     def with_index(*args, **kwargs):
