@@ -118,7 +118,7 @@ async def run(key_wide: str, key_narrow: str) -> bool:
     check("a due reminder is the first thing a connecting agent reads",
           wide.startswith("REMINDERS DUE (2)"))
     check("the protocol and the index still follow",
-          "Shared memory for multiple AI agents" in wide and "INDEX (" in wide)
+          "Shared memory for multiple AI agents" in wide and "INDEX: " in wide)
     check("each agent gets its own: narrow sees the shared one only",
           narrow.startswith("REMINDERS DUE (1)") and "r-cert" in narrow
           and "r-private" not in narrow)
@@ -130,7 +130,7 @@ async def run(key_wide: str, key_narrow: str) -> bool:
             async with Client(streamable_http_client(URL, http_client=http), mode="auto") as c:
                 seen = c.instructions or ""
         check(f"server/discover delivers the dynamic text too ({who})",
-              "INDEX (" in seen and "Shared memory for multiple AI agents" in seen)
+              "INDEX: " in seen and "Shared memory for multiple AI agents" in seen)
         if who == "wide":
             check("server/discover: a due reminder comes first",
                   seen.startswith("REMINDERS DUE") and "r-private" in seen)

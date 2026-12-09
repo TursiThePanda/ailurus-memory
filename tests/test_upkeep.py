@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("on: instructions carry the paragraph",
           "MEMORY UPKEEP" in server._build_instructions())
     check("the paragraph limits questions to the user's own topic",
-          "ONLY when the user themselves brings up" in upkeep.agent_notice(s))
+          "ONLY when the user brings up" in upkeep.agent_notice(s)
+          and "ONLY when the user themselves brings up" in (server.memory_lint.__doc__ or ""))
 
     hints = server.memory_read("shared", "router").get("upkeep", [])
     link = [h for h in hints if h["check"] == "link"]

@@ -4,6 +4,49 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [Unreleased]
+
+### Changed
+- **The connection instructions fit what clients keep.** Claude Code passes at most
+  4,096 characters of a server's instructions to the model and cuts the rest. Since
+  1.7.0 made the instructions arrive in Claude Code at all, that cut fell in the middle
+  of the upkeep notice and the index never arrived. Now the blocks go in the order of
+  what may be lost: due reminders, the onboarding pointer, the general text, the upkeep
+  notice, the update notice, one index line with the record count per namespace, and
+  the record names last. With the built-in default text and every optional block
+  switched on, everything through the index line ends inside the limit
+  (`tests/test_handshake_budget.py`). The names are the part a client may cut, and the
+  index line says that `memory_list` has them all.
+- **The built-in default instructions are shorter** (3,479 → 2,208 characters) and the
+  SECURITY paragraph moved up, directly behind the opening line. What was removed is
+  what the tool descriptions already say (outline and section reads, the description
+  limit, how tags are approved). The SECURITY paragraph itself is unchanged. If you
+  saved your own text on the *AI instructions* page, it is kept as it is; the page
+  shows the new default next to it.
+- **The upkeep notice is two sentences**; the full explanation of `safe`, `ask_user` and
+  `note` moved into the `memory_lint` tool description, which every client delivers
+  whole.
+- The index header changed from `INDEX (N records)` to
+  `INDEX: N records (namespace count, ...)`.
+- *AI instructions* → *Preview* shows how many characters that agent receives and
+  warns near the limit. The guarantee above cannot cover a text you wrote yourself or a
+  long per-agent addendum.
+
+### Added
+- **Onboarding record** (*AI instructions* → *Onboarding record*, empty by default):
+  name one record, as `namespace/name`, that a new agent or an agent told to set itself
+  up should read first. The server then says so at the very top of the instructions,
+  for every agent that can read that record. It is a setting on purpose and no naming
+  convention: a record never becomes an instruction because somebody was able to write
+  it. Keep the record in a namespace only agents you trust can write.
+
+### Fixed
+- **The index dropped every namespace from the first one that was too long.** A
+  namespace whose names did not fit into the index budget (6,000 characters) ended the
+  list, so it and all namespaces after it were missing; on a store with a large
+  `shared` namespace the index showed 16 names of 272. Each namespace now gets a fair
+  share of the budget and a long one is shortened with a `(+N more)` note.
+
 ## [1.7.0] — 2026-12-09
 
 ### Added

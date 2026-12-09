@@ -95,7 +95,7 @@ async def e2e(db: str, key_a: str, key_b: str) -> None:
     check("e2e: agent A gets its addendum", "FOR YOU (agent-a)\nA-ONLY" in a)
     check("e2e: agent B does not get A's addendum", "A-ONLY" not in b)
     check("e2e: agent B gets its own", "FOR YOU (agent-b)\nB-ONLY" in b)
-    check("e2e: the index is still appended", "INDEX (1 records)" in a and "seed" in a)
+    check("e2e: the index is still appended", "INDEX: 1 records" in a and "seed" in a)
     check("e2e: the default is NOT sent once overridden", "HOW TO USE IT" not in a)
 
     # change while the server runs: the next connection must see it, no restart

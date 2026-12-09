@@ -78,7 +78,7 @@ async def run(key_wide: str, key_narrow: str) -> bool:
     # without this an agent reads the index as a complete, current picture and answers
     # "there is no record of that" from a snapshot that may be minutes out of date
     check("protocol: says the index is a snapshot", "SNAPSHOT" in wide)
-    check("index: header with the count", "INDEX (4 records)" in wide)
+    check("index: header with the count", "INDEX: 4 records" in wide)
     check("index: own record", "own-record" in wide)
     check("index: shared record", "shared-record" in wide)
     check("index: wide sees the foreign record (*=r)", "secret-record" in wide)

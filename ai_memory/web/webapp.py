@@ -2229,13 +2229,28 @@ async def instructions_page(request: Request):
            f"<p><button type=submit>{esc(t('Save'))}</button></p></form>"
            if rows else f"<p class=muted>{esc(t('(none)'))}</p>"))
 
+    ob = ai_instructions.onboarding(STORE) or ""
+    ob_missing = ""
+    if ob:
+        ob_ns, ob_name = ob.split("/", 1)
+        if not any(m["namespace"] == ob_ns and m["name"] == ob_name for m in STORE.list()):
+            ob_missing = (f"<p class=warn>{esc(t('This record does not exist yet. Agents are told about it only once it does and they may read it.'))}</p>")
+    onboarding_block = (
+        f"<h3>{esc(t('Onboarding record'))}</h3>"
+        f"<p class=muted>{esc(t('Optional. Name ONE record (namespace/name) that a new agent, or an agent you tell to set itself up, should read first. The server then says so at the very top of the instructions. This makes that record an instruction for every agent that can read it, so keep it in a namespace only agents you trust can write.'))}</p>"
+        f"{ob_missing}"
+        f"<form method=post action='/instructions/onboarding'>{csrf_field(request)}"
+        f"<input name=ref value='{esc(ob)}' maxlength={ai_instructions.MAX_ONBOARDING_CHARS} "
+        f"placeholder='config/onboarding' size=40> "
+        f"<button type=submit>{esc(t('Save'))}</button></form>")
+
     preview_opts = "".join(f"<option>{esc(a['name'])}</option>" for a in STORE.list_agents())
     preview = (f"<h3>{esc(t('Preview'))}</h3>"
                f"<form method=get action='/instructions/preview'>"
                f"<select name=agent>{preview_opts}</select> "
                f"<button type=submit>{esc(t('Show what this agent receives'))}</button></form>"
                if preview_opts else "")
-    return layout(t("AI instructions"), cards(body + agents_block + preview))
+    return layout(t("AI instructions"), cards(body + onboarding_block + agents_block + preview))
 
 
 async def instructions_preview(request: Request):
@@ -2245,10 +2260,23 @@ async def instructions_preview(request: Request):
     if agent not in {a["name"] for a in STORE.list_agents()}:
         return _err(t("No such agent."), "/instructions")
     text = ai_instructions.for_agent(STORE, agent)
+    care = upkeep.agent_notice(STORE)
+    if care:
+        text = f"{text}\n\n{care}"
     notice = updates.agent_notice(STORE)
     if notice:
         text = f"{text}\n\n{notice}"
+    readable = {(m["namespace"], m["name"]) for m in STORE.list(agent=agent)
+                if STORE.can(agent, m["namespace"], "r")}
+    first = ai_instructions.onboarding_notice(STORE, lambda ns, name: (ns, name) in readable)
+    if first:
+        text = f"{first}\n\n{text}"
+    limit = ai_instructions.CLIENT_LIMIT
+    size_cls = "warn" if len(text) > limit - 900 else "muted"
+    size_note = (f"<p class={size_cls}>{len(text)} {esc(t('characters'))}. "
+                 f"{esc(t('Some clients (Claude Code) keep only the first 4,096 characters of the instructions. Due reminders (up to 580) come before this text and the index line (up to 300) after it; what does not fit is cut.'))}</p>")
     body = (f"<h2>{esc(t('AI instructions'))}: {esc(agent)}</h2>"
+            f"{size_note}"
             f"<p class=muted>{esc(t('Followed by the index of the records this agent may read.'))}</p>"
             f"<textarea class=editor rows=32 readonly>{esc(text)}</textarea>"
             f"<p><a href='/instructions'>{esc(t('back'))}</a></p>")
@@ -2263,6 +2291,19 @@ async def save_instructions(request: Request):
         return _err(t("CSRF token mismatch."), "/instructions")
     try:
         ai_instructions.save_general(STORE, form.get("text", ""))
+    except ValueError as e:
+        return _err(str(e), "/instructions")
+    return RedirectResponse("/instructions", 303)
+
+
+async def save_onboarding(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    form = await request.form()
+    if not await check_csrf(request, form):
+        return _err(t("CSRF token mismatch."), "/instructions")
+    try:
+        ai_instructions.save_onboarding(STORE, form.get("ref", ""))
     except ValueError as e:
         return _err(str(e), "/instructions")
     return RedirectResponse("/instructions", 303)
@@ -2317,6 +2358,7 @@ routes = [
     Route("/instructions", instructions_page),
     Route("/instructions", save_instructions, methods=["POST"]),
     Route("/instructions/reset", reset_instructions, methods=["POST"]),
+    Route("/instructions/onboarding", save_onboarding, methods=["POST"]),
     Route("/instructions/agents", save_agent_instructions, methods=["POST"]),
     Route("/instructions/preview", instructions_preview),
     Route("/settings", settings_page),

@@ -93,6 +93,13 @@ CS = {
     'Replace your text with the built-in default?': 'Nahradit tvůj text vestavěným výchozím?',
     'Restore the default': 'Vrátit výchozí',
     'Show the built-in default': 'Zobrazit vestavěný výchozí text',
+    "Onboarding record": "Vstupní záznam",
+    "Optional. Name ONE record (namespace/name) that a new agent, or an agent you tell to set itself up, should read first. The server then says so at the very top of the instructions. This makes that record an instruction for every agent that can read it, so keep it in a namespace only agents you trust can write.":
+        "Volitelné. Uveďte JEDEN záznam (namespace/jméno), který si má nový agent, nebo agent, kterému řeknete, ať se nastaví, přečíst jako první. Server to pak napíše úplně na začátek instrukcí. Tím se z toho záznamu stává instrukce pro každého agenta, který ho smí číst, takže ho držte v namespace, kam smějí zapisovat jen agenti, kterým věříte.",
+    "This record does not exist yet. Agents are told about it only once it does and they may read it.":
+        "Tento záznam zatím neexistuje. Agenti se o něm dozvědí, až bude existovat a budou ho smět číst.",
+    "Some clients (Claude Code) keep only the first 4,096 characters of the instructions. Due reminders (up to 580) come before this text and the index line (up to 300) after it; what does not fit is cut.":
+        "Někteří klienti (Claude Code) si z instrukcí nechají jen prvních 4 096 znaků. Před tento text přijdou ještě aktuální připomínky (až 580 znaků) a za něj řádek indexu (až 300); co se nevejde, se uřízne.",
     'Addendum for a single agent': 'Doplněk pro jednoho agenta',
     'Appended under the heading FOR YOU (<agent name>) for that agent only. Leave empty for none. Up to': 'Připojí se pod nadpisem FOR YOU (<jméno agenta>) jen tomu agentovi. Prázdné = žádný doplněk. Nejvýš',
     'Preview': 'Náhled',

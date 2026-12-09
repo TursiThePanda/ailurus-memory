@@ -115,25 +115,19 @@ def set_enabled(store, on: bool) -> dict:
 
 
 def agent_notice(store) -> str:
-    """The paragraph appended to every agent's instructions while upkeep is on."""
+    """The paragraph in every agent's instructions while upkeep is on. Kept short since
+    1.8.0: it has to fit, with everything else, into what clients keep of the
+    instructions (instructions.CLIENT_LIMIT). The detail is in the memory_lint tool
+    description, which every client delivers whole."""
     if not enabled(store):
         return ""
     return (
         "MEMORY UPKEEP\n"
-        "A record you read or write may come back with an `upkeep` list: problems the "
-        "server found in it. Each item has an `id` and a `fix`:\n"
-        "- `safe`: fix it yourself as part of your work, without asking (memory_edit or "
-        "memory_update; a broken link usually names its `suggestion`). Then report it "
-        "with memory_lint(resolve=[{\"id\": \"<id>\", \"outcome\": \"fixed\"}]). If on a "
-        "closer look it is not a problem, resolve it as \"not_a_problem\".\n"
-        "- `ask_user`: a judgement only the user can make (one subject or two, still "
-        "true, delete). Raise it ONLY when the user themselves brings up the subject of "
-        "that record -- never as an opener, never as an aside to an unrelated question. "
-        "Act on the answer; if they want it left as it is, resolve it as "
-        "\"user_said_keep\".\n"
-        "- `note`: nothing to do now; keep it in mind the next time you write that "
-        "record.\n"
-        "Do not spend a conversation on upkeep unless the user asks for it.")
+        "A record may come back with an `upkeep` list: problems the server found in it. "
+        "`fix: safe` = fix it as part of your work; `ask_user` = raise it ONLY when the "
+        "user brings up that record's subject, never as an opener or an aside; `note` = "
+        "nothing to do now. How to report an item: the memory_lint tool. Do not spend a "
+        "conversation on upkeep unless the user asks for it.")
 
 
 # ---------- identity ----------

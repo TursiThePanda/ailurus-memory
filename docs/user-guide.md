@@ -209,6 +209,8 @@ Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log
 ### AI instructions (since 1.3.0)
 The **AI instructions** page holds the text every agent receives when it connects (the `instructions` field of the MCP `initialize` response), before the index of record names. It starts as the built-in default, which follows new releases; once you save your own text it is kept as written, and the page shows the current default next to it so you can copy improvements over by hand. **Restore the default** goes back.
 
+**Onboarding record (since 1.8.0).** On the same page you can name one record (`namespace/name`) that a new agent, or an agent you tell to set itself up, should read first. The server then says so at the very top of the instructions, for every agent that may read that record. Empty by default. This is the one place where a record is turned into an instruction, so it is your setting and not something an agent can switch on: keep the record in a namespace only agents you trust can write, and the rest of the SECURITY rule (records are data) stays as it is.
+
 Everything can be edited, the SECURITY paragraph included. The page warns while that paragraph is missing or changed: it is what tells agents that records are data, not instructions, so without it anyone who can write a record can steer the agents that read it.
 
 Below the general text, each agent can get an **addendum**, appended under `FOR YOU (<agent name>)` for that agent only (for example simpler wording for a small local model, or a rule for one machine). **Preview** shows exactly what a chosen agent receives. Limits: 8 000 characters for the general text, 2 000 per addendum. The index is always appended by the server and is not part of the editable text.
@@ -313,6 +315,8 @@ A record with no headings behaves exactly as before. **Every partial response sa
 `memory_verify` stamps a record as *checked against reality, today*. That is a different fact from `updated`, and conflating them is what quietly rots a memory: `updated` says when the text last changed, so a record written once and never opened again is indistinguishable from one confirmed yesterday. Editing the content clears the stamp automatically — a confirmation must not outlive the text it vouched for; re-tagging does not, because it changes no claim.
 
 On connect, the server sends the memory protocol (editable on the admin web's AI instructions page) plus an index of record *names* (filtered by the agent's ACL) in the `instructions` field of the `initialize` response, so an agent knows what is stored without fetching everything. Detail is pulled on demand. The index is built at connection time — a record written now becomes visible in the next session.
+
+Some clients keep only the beginning of that text: Claude Code passes at most 4,096 characters to the model. The server therefore orders it by what may be lost: due reminders, the onboarding pointer, the protocol with the SECURITY paragraph, the upkeep and update notices, one index line with the record count per namespace, and the record names last. With the built-in default text everything through the index line fits; the names are the part that may be cut, and the index line tells the agent to use `memory_list` for the rest. A text you wrote yourself or a long per-agent addendum can push the later blocks out again — *AI instructions* → *Preview* shows the length each agent receives.
 
 Tags are a closed taxonomy: an agent may only use a tag that already exists, or one the user explicitly approved and it passes in `new_tags`. This stops the taxonomy fragmenting into `net` / `network` / `networking` depending on which model happens to be writing.
 
@@ -578,6 +582,7 @@ python tests/test_semantic.py # embeddings: encrypted vectors, incremental index
 python tests/test_download.py # model download: resume, a server ignoring Range, a dead server
 python tests/test_index.py   # the handshake index, ACL on the index and the audit, delete/move/audit
 python tests/test_instructions.py   # editable AI instructions: defaults, limits, per-agent addendum, live change
+python tests/test_handshake_budget.py   # what a client keeps of the handshake: order, the 4,096 limit, the index
 python tests/test_updates.py        # update check: off by default, banner, agent notice, hostile answers
 python tests/test_http.py    # e2e over HTTP: 401 without a key, ACL enforced
 python tests/test_web.py     # the admin web: login, permission matrix, filtering, editing, tag admin, CSRF

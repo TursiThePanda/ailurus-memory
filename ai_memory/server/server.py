@@ -53,6 +53,7 @@ INSTRUCTIONS = ai_instructions.DEFAULT
 # small; each agent fetches detail on demand.
 INDEX_MAX_ITEMS = 400
 INDEX_MAX_CHARS = 6000
+INDEX_COUNTS_MAX_CHARS = 240   # the one index line that must survive a client's cut
 
 # host/port are not constructor arguments in mcp 2.x; they belong to the transport.
 # It makes no difference here: stdio needs neither, and the HTTP path runs
@@ -70,10 +71,69 @@ def _readable_for(agent: str | None) -> list[dict]:
     return items
 
 
+def _index_counts(by_ns: dict[str, list[str]], total: int) -> str:
+    """One line every client keeps: how many records there are and where. Since 1.8.0
+    this, not the list of names, is the part of the index that is guaranteed to
+    arrive, because Claude Code cuts the instructions at instructions.CLIENT_LIMIT."""
+    parts = [f"{ns} {len(names)}" for ns, names in by_ns.items()]
+    line = f"INDEX: {total} records ({', '.join(parts)})."
+    if len(line) > INDEX_COUNTS_MAX_CHARS:  # very many namespaces: keep the largest
+        parts = [f"{ns} {len(names)}" for ns, names in
+                 sorted(by_ns.items(), key=lambda kv: -len(kv[1]))]
+        while parts and len(line) > INDEX_COUNTS_MAX_CHARS:
+            parts.pop()
+            line = f"INDEX: {total} records ({', '.join(parts)}, ...)."
+    return line + " Names follow while they fit; memory_list has them all."
+
+
+def _index_names(by_ns: dict[str, list[str]]) -> tuple[list[str], bool]:
+    """Record names per namespace within INDEX_MAX_CHARS, and whether any were left
+    out. Until 1.8.0 the loop stopped at the first namespace whose line did not fit,
+    so one large namespace (in practice `shared`) removed itself AND every namespace
+    after it. Now each namespace gets a fair share of what is left, smallest first, and
+    a namespace that does not fit is shortened instead of dropped."""
+    budget, left, truncated = INDEX_MAX_CHARS, len(by_ns), False
+    lines: dict[str, str] = {}
+    for ns, names in sorted(by_ns.items(), key=lambda kv: len(", ".join(kv[1]))):
+        share = max(budget // left, 0)
+        left -= 1
+        head = f"{ns}/: "
+        full = head + ", ".join(names)
+        if len(full) <= share:
+            line = full
+        else:
+            truncated = True
+            kept, used = [], len(head) + 24  # room for the "(+N more)" note
+            for n in names:
+                if used + len(n) + 2 > share:
+                    break
+                kept.append(n)
+                used += len(n) + 2
+            more = f"(+{len(names) - len(kept)} more)"
+            line = head + (", ".join(kept) + ", " if kept else "") + more
+        lines[ns] = line
+        budget -= len(line) + 1
+    return [lines[ns] for ns in by_ns], truncated
+
+
 def _build_instructions() -> str:
-    """Instructions plus an index of available memories (names only, grouped by
-    namespace). Never raises — on trouble it returns at least the base instructions
-    so the handshake cannot break."""
+    """What an agent receives on connect. Never raises: on trouble it returns at least
+    the base instructions, so the handshake cannot break.
+
+    ORDER IS BY WHAT MAY BE LOST (1.8.0). Claude Code keeps the first
+    instructions.CLIENT_LIMIT characters and cuts the rest, so the blocks go from
+    "must arrive" to "nice to have":
+
+      1. reminders that are due        (only when something is due)
+      2. the onboarding pointer        (only when the owner named a record)
+      3. the general text, SECURITY near its top, plus the per-agent addendum
+      4. the upkeep notice             (only while upkeep is on)
+      5. the update notice             (only when a newer release is known)
+      6. the index: a counts line, then record names as the tail
+
+    With the built-in default text, everything up to and including the counts line
+    fits the limit (tests/test_handshake_budget.py). The names are the part a client
+    may cut, and the counts line tells the agent to use memory_list for them."""
     base = INSTRUCTIONS
     try:
         agent = current_agent.get() if MODE_HTTP else STDIO_AGENT
@@ -81,18 +141,29 @@ def _build_instructions() -> str:
             base = ai_instructions.for_agent(STORE, agent)
         except Exception:  # a broken setting must not cost the agent its protocol
             base = INSTRUCTIONS
-        try:  # off unless the owner enabled the update check (features/updates.py)
-            notice = updates.agent_notice(STORE)
-        except Exception:
-            notice = ""
-        if notice:
-            base = f"{base}\n\n{notice}"
         try:  # off unless the owner enabled upkeep (features/upkeep.py)
             care = upkeep.agent_notice(STORE)
         except Exception:
             care = ""
         if care:
             base = f"{base}\n\n{care}"
+        try:  # off unless the owner enabled the update check (features/updates.py)
+            notice = updates.agent_notice(STORE)
+        except Exception:
+            notice = ""
+        if notice:
+            base = f"{base}\n\n{notice}"
+        # --- onboarding (1.8.0): the record the OWNER named in the admin web for a new
+        # agent to read first. Left out when the agent cannot read that record.
+        items = _readable_for(agent)
+        try:
+            can_see = {(m["namespace"], m["name"]) for m in items}
+            first = ai_instructions.onboarding_notice(
+                STORE, lambda ns, name: (ns, name) in can_see)
+        except Exception:
+            first = ""
+        if first:
+            base = f"{first}\n\n{base}"
         # --- reminders (1.7.0): the ONE block that goes in front of everything else.
         # Clients cut long instructions (Claude Code at 4,096 characters) and a due
         # reminder that is cut off has failed. Empty unless something is due, and
@@ -110,26 +181,24 @@ def _build_instructions() -> str:
         if due:
             base = f"{due}\n\n{base}"
         # --- end reminders
-        items = _readable_for(agent)
         if not items:
             return base + "\n\nINDEX\n(the store is still empty)"
 
         by_ns: dict[str, list[str]] = {}
-        for m in sorted(items, key=lambda m: (m["namespace"], m["name"]))[:INDEX_MAX_ITEMS]:
+        for m in sorted(items, key=lambda m: (m["namespace"], m["name"])):
             by_ns.setdefault(m["namespace"], []).append(m["name"])
-
-        lines, used, truncated = [], 0, len(items) > INDEX_MAX_ITEMS
+        counts = _index_counts(by_ns, len(items))
+        shown, seen = {}, 0  # INDEX_MAX_ITEMS still bounds how many names are offered
         for ns, names in by_ns.items():
-            line = f"{ns}/: " + ", ".join(names)
-            if used + len(line) > INDEX_MAX_CHARS:
-                truncated = True
-                break
-            lines.append(line)
-            used += len(line) + 1
-
+            take = names[:max(INDEX_MAX_ITEMS - seen, 0)]
+            seen += len(take)
+            if take:
+                shown[ns] = take
+        lines, truncated = _index_names(shown)
+        truncated = truncated or len(items) > INDEX_MAX_ITEMS
         tail = ("\n(index truncated — see the rest via memory_list / memory_search)"
                 if truncated else "")
-        return f"{base}\n\nINDEX ({len(items)} records)\n" + "\n".join(lines) + tail
+        return f"{base}\n\n{counts}\n" + "\n".join(lines) + tail
     except Exception:  # the index is a bonus, not a prerequisite
         return base
 
@@ -652,8 +721,16 @@ def memory_lint(severity: str | None = None, limit: int = 100,
     It REPORTS, it does not fix anything — decide with the user what to do with each
     finding. `severity` filters to 'broken' (provably wrong now), 'stale' (the record
     says of itself it is unfinished) or 'hygiene' (decay, nothing is broken).
-    You only see records you may read. Every finding has an `id` and a `fix`
-    ('safe' / 'ask_user' / 'note' — see MEMORY UPKEEP in your instructions, if present).
+    You only see records you may read. Every finding has an `id` and a `fix`; the same
+    items ride along as an `upkeep` list on records you read or write:
+    * 'safe': fix it yourself as part of your work, without asking (memory_edit or
+      memory_update; a broken link usually names its `suggestion`), then resolve it as
+      'fixed'. If on a closer look it is not a problem, resolve it as 'not_a_problem'.
+    * 'ask_user': a judgement only the user can make (one subject or two, still true,
+      delete). Raise it ONLY when the user themselves brings up the subject of that
+      record, never as an opener and never as an aside to an unrelated question. Act on
+      the answer; if they want it left as it is, resolve it as 'user_said_keep'.
+    * 'note': nothing to do now; keep it in mind the next time you write that record.
 
     `resolve=[{"id": ..., "outcome": ...}]` records a decision first, so nobody raises
     the item again: 'fixed' (you fixed it), 'not_a_problem' (both hold until the record

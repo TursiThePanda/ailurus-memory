@@ -420,6 +420,26 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     r = c.post("/instructions/reset", data={"csrf": csrf_of(c.get("/instructions").text)},
                follow_redirects=False)
     assert r.status_code == 303 and ai_instr.general(s) == ai_instr.DEFAULT
+    # the onboarding record (1.8.0): the owner's setting, CSRF, validation, the warning
+    # while the record is missing, and the pointer plus the length in the preview
+    page = c.get("/instructions")
+    assert "Onboarding record" in page.text
+    r = c.post("/instructions/onboarding", data={"ref": "shared/seed"})
+    assert "CSRF" in r.text and ai_instr.onboarding(s) is None, "no token, no change"
+    r = c.post("/instructions/onboarding", data={"csrf": csrf_of(page.text), "ref": "no slash"})
+    assert "namespace/name" in r.text and ai_instr.onboarding(s) is None
+    r = c.post("/instructions/onboarding", follow_redirects=False,
+               data={"csrf": csrf_of(page.text), "ref": "shared/not-there"})
+    assert r.status_code == 303 and ai_instr.onboarding(s) == "shared/not-there"
+    assert "does not exist yet" in c.get("/instructions").text
+    assert "NEW HERE" not in c.get("/instructions/preview?agent=instr-agent").text
+    c.post("/instructions/onboarding", data={"csrf": csrf_of(page.text), "ref": "shared/seed"})
+    page = c.get("/instructions")
+    assert "does not exist yet" not in page.text and "value='shared/seed'" in page.text
+    prev = c.get("/instructions/preview?agent=instr-agent").text
+    assert "NEW HERE" in prev and "shared/seed" in prev and "4,096" in prev
+    c.post("/instructions/onboarding", data={"csrf": csrf_of(page.text), "ref": ""})
+    assert ai_instr.onboarding(s) is None
     c.post("/agents/delete", data={"csrf": csrf_of(c.get("/").text), "name": "instr-agent"})
     assert "instr-agent" not in ai_instr.config(s)["agents"], "addendum must go with the agent"
     i18n_mod = __import__("ai_memory.web.i18n", fromlist=["i18n"])
