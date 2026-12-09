@@ -42,6 +42,16 @@ private repository; their entries are summaries of its history.
 - Reminders are left out of the lint checks meant for knowledge records (tags,
   verification, unread, headings).
 
+### Fixed
+- **The index and every notice now reach clients that use `server/discover`.** Newer
+  clients (Claude Code 2.1.340 among them) take the server instructions from
+  `server/discover` instead of the `initialize` result. Only the latter was built per
+  connection, so those clients received the built-in text and nothing else: no index of
+  record names, no upkeep or update notice, not the owner's edited instructions, no
+  per-agent addendum. It looked like the client cutting the text. Both routes are
+  dynamic now. Note that such a client then applies its own length limit (Claude Code:
+  4,096 characters), so on a large memory the index is still cut.
+
 ### Compatibility
 - Every new parameter is optional and every existing response field is unchanged, so
   clients that call the tools with hand-built requests keep working. A record's summary
