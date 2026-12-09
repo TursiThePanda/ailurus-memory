@@ -23,7 +23,9 @@ from ai_memory.features import export
 from ai_memory.features import instructions as ai_instructions
 from ai_memory.features import lint
 from ai_memory.server import netconf
+from ai_memory.features import reminders
 from ai_memory.features import sections
+from ai_memory.features import timeline
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.core import paths
@@ -90,6 +92,20 @@ def _build_instructions() -> str:
             care = ""
         if care:
             base = f"{base}\n\n{care}"
+        # --- reminders (1.7.0): the ONE block that goes in front of everything else.
+        # Clients cut long instructions (Claude Code at 4,096 characters) and a due
+        # reminder that is cut off has failed. Empty unless something is due, and
+        # capped at reminders.MAX_BLOCK_CHARS.
+        try:
+            reminders.purge_if_due(STORE)
+            due = reminders.agent_notice(
+                STORE, agent if MODE_HTTP else None,
+                (lambda ns: STORE.can(agent, ns, "r")) if MODE_HTTP else None)
+        except Exception:
+            due = ""
+        if due:
+            base = f"{due}\n\n{base}"
+        # --- end reminders
         items = _readable_for(agent)
         if not items:
             return base + "\n\nINDEX\n(the store is still empty)"
@@ -163,7 +179,32 @@ def _with_upkeep(out: dict, namespace: str, name: str) -> dict:
         hints = []
     if hints:
         out["upkeep"] = hints
+    try:
+        nudges = reminders.for_record(STORE, namespace, name, agent=_viewer(),
+                                      readable=_can_read)
+    except Exception:
+        nudges = []
+    if nudges:
+        out["reminders"] = nudges
     return out
+
+
+def _reminder_fields(existing: dict | None, type_: str | None, namespace: str,
+                     due, about, done) -> dict | None:
+    """The `reminder` dict for a write, or None when this write is not about one.
+
+    Kept out of the store on purpose: what a due date means and when a reminder is
+    complete is this feature's business, the store only carries the result."""
+    asked = due is not None or about is not None or done is not None
+    if type_ != reminders.TYPE and not asked:
+        return None
+    if type_ != reminders.TYPE:
+        raise ValueError("`due`, `about` and `done` belong to records of type 'reminder'")
+    if not reminders.enabled(STORE):
+        raise ValueError("reminders are turned off in this memory (the owner turns them "
+                         "on in the admin web, Settings)")
+    return reminders.build((existing or {}).get("reminder"), namespace=namespace,
+                           agent=_agent(), due=due, about=about, done=done)
 
 
 def _enforce(namespace: str, need: str) -> None:
@@ -214,9 +255,14 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
 def memory_write(content: str, description: str, namespace: str | None = None,
                  name: str | None = None, type: str = "note",
                  tags: list[str] | None = None,
-                 new_tags: list[str] | None = None) -> dict:
+                 new_tags: list[str] | None = None, note: str | None = None,
+                 due: str | None = None, about: list[str] | None = None) -> dict:
     """Store a new memory (or overwrite one with the same name). Without a namespace
     it goes into your own.
+
+    `note`: one sentence on WHY, like a commit message ("deploy failed, rolled back").
+    memory_audit shows it, so the timeline says what happened and not just what was
+    saved. Give it on every write.
 
     Tags must already exist — memory_tags returns the list. You may create a new tag
     only after the user approves it, and you must name it in `new_tags`.
@@ -228,13 +274,34 @@ def memory_write(content: str, description: str, namespace: str | None = None,
     If the new record looks like one that already exists, the result carries a
     `similar` list. The write still happened — read it as "go and check", and if the
     two really are the same subject, fold them together with memory_update and delete
-    the loser rather than leaving both."""
+    the loser rather than leaving both.
+
+    A REMINDER is a record the memory brings up later by itself. Pass `due` (ISO date,
+    e.g. "2026-12-15") and/or `about` (records it concerns, e.g. ["shared/project-x"]);
+    the type becomes 'reminder'. `description` is what will be shown, so write it as
+    the thing to say. A due one arrives at the top of every agent's instructions on
+    connect; one with `about` comes back in `reminders` when that record is read or
+    written. Create one whenever something should come up again later; when it has
+    been dealt with, memory_update(..., done=true)."""
     ns = namespace or _agent() or "shared"
     _enforce(ns, "w")
+    if (due is not None or about is not None) and type == "note":
+        type = reminders.TYPE
+    reminder = None
+    if type == reminders.TYPE or due is not None or about is not None:
+        existing = None
+        if name:
+            try:
+                existing = STORE.read(ns, name, agent=_viewer())
+            except FileNotFoundError:
+                existing = None
+        reminder = _reminder_fields(existing, type, ns, due, about, None)
     out = STORE.write(content=content, description=description, agent=_agent(),
                       namespace=namespace, name=name, type=type, tags=tags,
-                      new_tags=new_tags)
+                      new_tags=new_tags, note=note, reminder=reminder)
     hits = _reindex(out["namespace"], out["name"], description, content)
+    if reminder is not None:
+        hits = []  # a reminder resembles the record it is about; that is not a duplicate
     if hits:
         out["similar"] = hits
         out["warning"] = (
@@ -247,16 +314,30 @@ def memory_write(content: str, description: str, namespace: str | None = None,
 def memory_update(namespace: str, name: str, content: str | None = None,
                   description: str | None = None, type: str | None = None,
                   tags: list[str] | None = None,
-                  new_tags: list[str] | None = None) -> dict:
+                  new_tags: list[str] | None = None, note: str | None = None,
+                  due: str | None = None, about: list[str] | None = None,
+                  done: bool | None = None) -> dict:
     """Update an existing memory (including a foreign or shared one). Records you as
     updated_by; the history is kept. The same tag rules as memory_write apply.
 
     When the state changes, rewrite `description` to the current state (under ~300
-    characters) rather than appending the news to it."""
+    characters) rather than appending the news to it.
+
+    `note`: one sentence on WHY this change, like a commit message; memory_audit shows
+    it. Give it on every update.
+
+    For a reminder: `done=true` once it has been dealt with (it stops being delivered
+    and stays findable), or a new `due` / `about` to move it."""
     _enforce(namespace, "w")
+    reminder = None
+    if (due is not None or about is not None or done is not None
+            or type == reminders.TYPE):
+        current = STORE.read(namespace, name, agent=_viewer())
+        reminder = _reminder_fields(current, type or current.get("type"), namespace,
+                                    due, about, done)
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
                        content=content, description=description, type=type,
-                       tags=tags, new_tags=new_tags)
+                       tags=tags, new_tags=new_tags, note=note, reminder=reminder)
     # Re-embed, but say nothing about look-alikes: updating an existing record is the
     # behaviour the duplicate warning is trying to encourage, and warning here would
     # nag about the very thing we asked for.
@@ -282,7 +363,7 @@ def memory_verify(namespace: str, name: str) -> dict:
 
 @mcp.tool()
 def memory_edit(namespace: str, name: str, find: str, replace: str,
-                expect: int = 1) -> dict:
+                expect: int = 1, note: str | None = None) -> dict:
     """Replace exact text inside a record, without reading the whole thing.
 
     For a small, surgical change to a record too big to pull into context — fixing a
@@ -295,6 +376,8 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
     rewrites three other sentences that happened to share a phrase.
 
     Use memory_update when you are rewriting a record you have read in full.
+
+    `note`: one sentence on WHY, like a commit message; memory_audit shows it.
     """
     _enforce(namespace, "w")
     rec = STORE.read(namespace, name, agent=_viewer())
@@ -305,7 +388,7 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
                 "detail": f"{find!r} occurs {found} time(s), not {expect} — nothing was "
                           f"changed. Re-check the text, or pass expect={found}."}
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
-                       content=content.replace(find, replace))
+                       content=content.replace(find, replace), note=note)
     return _with_upkeep({"changed": True, "replacements": found, **out}, namespace, name)
 
 
@@ -466,7 +549,7 @@ def memory_move(namespace: str, name: str, to_namespace: str,
                       agent=_agent(), namespace=to_namespace, name=target,
                       type=src.get("type", "note"), tags=src.get("tags"), _trusted=True,
                       _author=src.get("author"), _created=src.get("created"),
-                      _share=src.get("share"))
+                      _share=src.get("share"), reminder=src.get("reminder"))
     # BEFORE the delete: deleting a record drops its attachments, so a move that did
     # this in the other order would silently lose them
     moved_files = STORE.move_attachments(namespace, name, to_namespace, target)
@@ -477,17 +560,27 @@ def memory_move(namespace: str, name: str, to_namespace: str,
 
 
 @mcp.tool()
-def memory_audit(limit: int = 50, since: str | None = None,
-                 agent: str | None = None, namespace: str | None = None) -> list[dict]:
-    """Who/when/where/what across the whole memory, newest first. Unlike
-    memory_history (a single record) this shows activity over the entire store.
-    `since` is an ISO date, e.g. '2026-07-19'. You only see namespaces you may read."""
-    rows = STORE.audit(limit=limit * 3 if MODE_HTTP else limit,
-                       since=since, agent=agent, namespace=namespace,
-                       viewer=_viewer())
-    if MODE_HTTP:
-        rows = [r for r in rows if STORE.can(current_agent.get(), r["namespace"], "r")][:limit]
-    return rows
+def memory_audit(limit: int | None = None, since: str | None = None,
+                 agent: str | None = None, namespace: str | None = None,
+                 group: str | None = None) -> list[dict]:
+    """The timeline: who changed what, when and why, across the whole memory, newest
+    first. Unlike memory_history (a single record) this covers the entire store.
+    `since` is an ISO date, e.g. '2026-07-19'. You only see namespaces you may read.
+
+    Each row says what the save did: `changed` lists the `##` sections that differ from
+    the previous version ("new" for a first write, "+ Title" / "- Title" for a section
+    added or removed, plus "description" / "tags" / "type"), `chars` is the size
+    difference, and `note` is the writer's own reason when one was given.
+
+    `group="day"` answers "what did we do last week": one entry per day (the server's
+    local date) and record, with the number of saves, who, the notes in order and
+    everything that changed. Use it with `since`.
+
+    `limit` counts saves: 50 by default, 500 when grouped. The timeline is made of
+    writes; a session that saved nothing is not in it."""
+    return timeline.audit(STORE, limit=limit, since=since, agent=agent,
+                          namespace=namespace, viewer=_viewer(), group=group,
+                          readable=_can_read if MODE_HTTP else None)
 
 
 @mcp.tool()

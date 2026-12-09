@@ -288,7 +288,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 |---|---|
 | `memory_history` | Version history of one record (who/when/what), oldest to newest. |
 | `memory_revert` | Restore a record to the content of the given version (index from memory_history; 0 = oldest, -1 = previous). |
-| `memory_audit` | Who/when/where/what across the whole memory, newest first. Unlike memory_history (a single record) this shows activity over the entire store. `since` … |
+| `memory_audit` | The timeline: who changed what, when and why, across the whole memory, newest first. Each row names the sections that changed and carries the writer's `note`; `group="day"` gives one entry per day and record (see *The timeline*). |
 | `memory_lint` | Hygiene check over the memory: broken [[links]], records still marked as unfinished, untagged records, empty or duplicated descriptions. Each finding has an `id` and a `fix`; `resolve=[{id, outcome}]` records a decision so the item is not raised again (see *Memory upkeep*). |
 | `memory_overlaps` | Pairs of records that appear to cover the same ground — candidates for merging. |
 
@@ -359,6 +359,69 @@ decided, where you can **Reopen** a decision or **Leave** an item for good.
 
 Nothing here edits a record by itself: the agent does, in a conversation you are part
 of. A memory read aloud by a voice assistant is a good one to leave this off for.
+
+## The timeline
+
+`memory_audit` is the memory's diary. It is made of writes, so it shows what was saved,
+never a conversation that saved nothing.
+
+```
+memory_audit(since="2026-12-01")                 # one row per save, newest first
+memory_audit(since="2026-12-01", group="day")    # one entry per day and record
+```
+
+A row says what the save did: `changed` lists the `##` sections whose text differs from
+the previous version (`new` for a first write, `+ Title` and `- Title` for a section
+that appeared or went, `(intro)` for the text above the first heading, and
+`description`, `tags`, `type` when those moved), and `chars` is the size difference.
+Nothing extra is stored for this; every version has always been kept, and the
+difference is worked out when you ask.
+
+`note` is the writer's reason. `memory_write`, `memory_update` and `memory_edit` take
+an optional `note`, one sentence like a commit message ("deploy failed, rolled back").
+It belongs to that version, not to the record, and also shows in `memory_history` and
+in the record's history in the admin web.
+
+Grouped by day, an entry has the number of `saves`, the `agents`, everything that
+`changed` and the `notes` in the order they were written. Days are the server's local
+dates.
+
+## Reminders
+
+*Settings* → **Reminders** — off by default, per memory.
+
+A memory only answers when asked, so by itself it cannot keep anything for later. A
+reminder is the one kind of record the server puts in front of an agent unasked. It is
+an ordinary record of type `reminder`, with at least one of:
+
+- `due`, an ISO date or date-time: "on 15 December";
+- `about`, a list of records: "next time somebody opens that project".
+
+```
+memory_write(content, description, due="2026-12-15")              # the type becomes reminder
+memory_write(content, description, about=["shared/project-x"])
+memory_update(namespace, name, done=true)                         # dealt with
+memory_update(namespace, name, due="2027-01-10")                  # moved
+```
+
+The description is what gets shown, so it should be the thing to say.
+
+A due reminder is placed at the very top of the instructions each agent receives when
+it connects: at most five lines, most recently due first, only the ones that agent may
+read. One with `about` comes back in a `reminders` list whenever a record it names is
+read or written. Agents create reminders on their own; you do not have to ask.
+
+A finished reminder is archived: it is no longer delivered, but `memory_list(type=
+"reminder")` and search still find it. After the retention period (180 days unless you
+change it; 0 keeps them for ever) it is removed for good together with its history,
+and the timeline keeps a single `purge` row. The page **/reminders** (linked from
+Settings) shows what is open and what is archived, and lets you finish, reopen or
+delete one by hand.
+
+A reminder left open for 30 days past its date says so in its line and asks the agent
+to check with you whether to drop it; `memory_lint` lists it too.
+
+Leave reminders off in a memory whose content may be read aloud.
 
 ## Attachments
 

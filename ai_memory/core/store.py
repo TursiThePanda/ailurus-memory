@@ -27,6 +27,10 @@ SLUG_RE = re.compile(r"[^a-z0-9]+")
 PERMS = ("none", "r", "rw")
 KEY_PREFIX = "aim_"
 
+# A note says why a change was made, like a commit message. Long enough for two
+# sentences; anything longer is content and belongs in the record.
+NOTE_MAX_CHARS = 300
+
 
 class WrongPassphrase(Exception):
     pass
@@ -196,7 +200,10 @@ class SecureStore:
                 "author": p.get("author", "unknown"), "updated": p.get("updated", ""),
                 "updated_by": p.get("updated_by", ""), "type": p.get("type", "note"),
                 "tags": p.get("tags", []), "share": p.get("share"),
-                "verified": p.get("verified"), "verified_by": p.get("verified_by")}
+                "verified": p.get("verified"), "verified_by": p.get("verified_by"),
+                # only on reminders (features/reminders.py); every other record's
+                # summary keeps the exact shape clients have parsed since 1.0
+                **({"reminder": p["reminder"]} if p.get("reminder") else {})}
 
     # ---------- per-record permissions ----------
     @staticmethod
@@ -224,8 +231,14 @@ class SecureStore:
             return None
         return self.cipher.decrypt(row[0], row[1])
 
-    def _log(self, action: str, agent: str, namespace: str, name: str, payload: dict | None) -> None:
+    def _log(self, action: str, agent: str, namespace: str, name: str,
+             payload: dict | None, note: str | None = None) -> None:
         body = payload if payload is not None else {"name": _safe(name), "content": None}
+        # `note` is the writer's one-line "why" (1.7.0). It belongs to this VERSION, not
+        # to the record, so it lives in the history row only and never in `memories`.
+        note = (note or "").strip()
+        if note:
+            body = {**body, "note": note[:NOTE_MAX_CHARS]}
         nonce, ct = self.cipher.encrypt(body)
         self.db.execute(
             "INSERT INTO history (ts, namespace, name_idx, action, agent, nonce, ct)"
@@ -291,7 +304,8 @@ class SecureStore:
               type: str = "note", tags: list[str] | None = None,
               new_tags: list[str] | None = None, _trusted: bool = False,
               _action: str = "write", _author: str | None = None,
-              _created: str | None = None, _share: list[str] | None = None) -> dict:
+              _created: str | None = None, _share: list[str] | None = None,
+              note: str | None = None, reminder: dict | None = None) -> dict:
         """`_author`/`_created`/`_share` carry provenance and the user's sharing
         setting over when a record is recreated elsewhere (a move) — without them the
         mover would become the author, the creation date would reset to now, and a
@@ -319,12 +333,19 @@ class SecureStore:
                        "author": author, "created": created, "updated": now,
                        "updated_by": agent, "type": type, "tags": tags or [],
                        "share": share, "verified": None, "verified_by": None}
+            # a reminder's due date / subject / state: carried over like `share` when
+            # the caller rewrites the text without restating them, dropped when the
+            # record stops being a reminder
+            if type == "reminder":
+                kept = reminder if reminder is not None else (existing or {}).get("reminder")
+                if kept:
+                    payload["reminder"] = kept
             nonce, ct = self.cipher.encrypt(payload)
             self.db.execute(
                 "INSERT INTO memories (namespace, name_idx, nonce, ct) VALUES (?,?,?,?)"
                 " ON CONFLICT(namespace, name_idx) DO UPDATE SET nonce=excluded.nonce, ct=excluded.ct",
                 (namespace, self._idx(namespace, name), nonce, ct))
-            self._log(_action, agent, namespace, name, payload)
+            self._log(_action, agent, namespace, name, payload, note)
             self.db.commit()
             return self._summary(namespace, payload)
 
@@ -332,7 +353,8 @@ class SecureStore:
                content: str | None = None, description: str | None = None,
                type: str | None = None, tags: list[str] | None = None,
                new_tags: list[str] | None = None, _trusted: bool = False,
-               share: list[str] | None = None, _set_share: bool = False) -> dict:
+               share: list[str] | None = None, _set_share: bool = False,
+               note: str | None = None, reminder: dict | None = None) -> dict:
         """`share` is only honoured together with `_trusted` and `_set_share` — it is
         the user's control, set from the admin web. An agent must never be able to
         widen (or narrow) who can see a record; otherwise a model could simply grant
@@ -357,12 +379,14 @@ class SecureStore:
             if type is not None: p["type"] = type
             if tags is not None: p["tags"] = tags
             if _set_share: p["share"] = share
+            if reminder is not None: p["reminder"] = reminder
+            if p.get("type") != "reminder": p.pop("reminder", None)
             p["updated"] = _now()
             p["updated_by"] = agent
             nonce, ct = self.cipher.encrypt(p)
             self.db.execute("UPDATE memories SET nonce=?, ct=? WHERE namespace=? AND name_idx=?",
                             (nonce, ct, _safe(namespace), self._idx(namespace, name)))
-            self._log("update", agent, namespace, name, p)
+            self._log("update", agent, namespace, name, p, note)
             self.db.commit()
             return self._summary(_safe(namespace), p)
 
@@ -732,12 +756,14 @@ class SecureStore:
             p = self.cipher.decrypt(nonce, ct)
             out.append({"ts": ts, "action": action, "agent": by,
                         "description": p.get("description", ""), "type": p.get("type", "note"),
-                        "tags": p.get("tags", []), "content": p.get("content")})
+                        "tags": p.get("tags", []), "content": p.get("content"),
+                        **({"note": p["note"]} if p.get("note") else {}),
+                        **({"reminder": p["reminder"]} if p.get("reminder") else {})})
         return out
 
     def audit(self, *, limit: int = 50, since: str | None = None,
               agent: str | None = None, namespace: str | None = None,
-              viewer: str | None = None) -> list[dict]:
+              viewer: str | None = None, detail: bool = False) -> list[dict]:
         """Across all records: who did what, when and where. Newest first.
 
         `history()` only covers one specific record — this is a view over the whole
@@ -748,8 +774,13 @@ class SecureStore:
         `agent` FILTERS by who acted; `viewer` is who is asking, and hides rows for
         records that viewer may not see (otherwise the audit would leak the names and
         descriptions of restricted records).
+
+        `detail` adds, under `_cur` and `_prev`, this version's payload and the one it
+        replaced, so features/timeline.py can say WHAT changed. They hold content and
+        must never be returned to a client as they are.
         """
-        sql = "SELECT ts, namespace, action, agent, nonce, ct FROM history WHERE 1=1"
+        sql = ("SELECT ts, namespace, action, agent, nonce, ct, id, name_idx"
+               " FROM history WHERE 1=1")
         params: list = []
         if since:
             sql += " AND ts >= ?"; params.append(since)
@@ -772,16 +803,57 @@ class SecureStore:
                     if not self.can_record(viewer, p_):
                         hidden.add((ns_, p_.get("name")))
         out = []
-        for ts, ns, action, ag, nonce, ct in rows:
+        for ts, ns, action, ag, nonce, ct, hid, idx in rows:
             try:
                 p = self.cipher.decrypt(nonce, ct)
             except Exception:
                 continue
             if (ns, p.get("name")) in hidden:
                 continue
-            out.append({"ts": ts, "action": action, "agent": ag, "namespace": ns,
-                        "name": p.get("name", "?"), "description": p.get("description", "")})
+            row = {"ts": ts, "action": action, "agent": ag, "namespace": ns,
+                   "name": p.get("name", "?"), "description": p.get("description", "")}
+            if p.get("note"):
+                row["note"] = p["note"]
+            if detail:
+                row["_cur"] = p
+                row["_prev"] = self._previous_version(ns, idx, hid)
+            out.append(row)
         return out
+
+    def _previous_version(self, ns: str, idx: str, before_id: int) -> dict | None:
+        """The newest version of a record older than history row `before_id` that still
+        has content (attach/detach/delete rows carry none)."""
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT nonce, ct FROM history WHERE namespace=? AND name_idx=? AND id<?"
+                " AND action IN ('write','update','revert') ORDER BY id DESC LIMIT 1",
+                (ns, idx, before_id)).fetchall()
+        for nonce, ct in rows:
+            try:
+                return self.cipher.decrypt(nonce, ct)
+            except Exception:
+                return None
+        return None
+
+    def purge(self, namespace: str, name: str, *, agent: str = "system") -> dict:
+        """Remove a record AND every version of it from history.
+
+        delete() keeps the history on purpose, so a deleted record can be restored.
+        This is for the one case where keeping it is the problem: a retention period
+        (done reminders, features/reminders.py). One `purge` row with the name alone is
+        left behind, so the timeline shows that something was here and when it went.
+        """
+        with self._lock:
+            idx = self._idx(namespace, name)
+            ns = _safe(namespace)
+            cur = self.db.execute("DELETE FROM memories WHERE namespace=? AND name_idx=?",
+                                  (ns, idx))
+            for table in ("vectors", "attachments", "reads", "history"):
+                self.db.execute(f"DELETE FROM {table} WHERE namespace=? AND name_idx=?",
+                                (ns, idx))
+            self._log("purge", agent, namespace, name, None)
+            self.db.commit()
+            return {"purged": f"{ns}/{_safe(name)}", "existed": cur.rowcount > 0}
 
     def revert(self, namespace: str, name: str, version: int, *, agent: str) -> dict:
         versions = [h for h in self.history(namespace, name, agent=agent)
@@ -794,7 +866,8 @@ class SecureStore:
             raise IndexError(f"version {version} does not exist (there are {len(versions)})")
         return self.write(content=t["content"], description=t.get("description", ""),
                           agent=agent, namespace=namespace, name=name,
-                          type=t.get("type", "note"), tags=t.get("tags"), _action="revert")
+                          type=t.get("type", "note"), tags=t.get("tags"), _action="revert",
+                          reminder=t.get("reminder"))
 
     # ---------- auth (agents / keys / permissions) ----------
     def _agent_rec(self, name: str):

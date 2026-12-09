@@ -44,6 +44,7 @@ from ai_memory.features import restore
 from ai_memory.features import instructions as ai_instructions
 from ai_memory.core import keystore
 from ai_memory.features import lint
+from ai_memory.features import reminders
 from ai_memory.features.sections import FULL_READ_LIMIT
 from ai_memory.features import updates
 from ai_memory.features import upkeep
@@ -1184,7 +1185,8 @@ async def memory_view(request: Request):
     note = f"<p class=ok>{esc(t('Saved.'))}</p>" if saved else ""
 
     hrows = "".join(
-        f"<tr><td>{esc(local_time(h['ts']))}</td><td>{esc(h['action'])}</td><td>{esc(h['agent'])}</td></tr>"
+        f"<tr><td>{esc(local_time(h['ts']))}</td><td>{esc(h['action'])}</td><td>{esc(h['agent'])}</td>"
+        f"<td class=muted>{esc(h.get('note', ''))}</td></tr>"
         for h in reversed(hist))
 
     known = STORE.known_tags()
@@ -1243,7 +1245,7 @@ async def memory_view(request: Request):
 {_attachments_panel(request, ns, name)}
 
 <h3>{esc(t('History'))} ({len(hist)})</h3>
-<table><tr><th>{esc(t('when'))}</th><th>{esc(t('action'))}</th><th>{esc(t('who'))}</th></tr>{hrows}</table>
+<table><tr><th>{esc(t('when'))}</th><th>{esc(t('action'))}</th><th>{esc(t('who'))}</th><th>{esc(t('why'))}</th></tr>{hrows}</table>
 """
     return layout(f"{ns}/{name}", body)
 
@@ -1434,6 +1436,128 @@ async def upkeep_overrule(request: Request):
     return RedirectResponse("/upkeep", 303)
 
 
+# ---------- reminders (1.7.0) ----------
+def _reminders_section(request: Request) -> str:
+    cfg = reminders.config(STORE)
+    on = bool(cfg["enabled"])
+    hint = t("Off by default. With it on, the AI agents can leave reminders in this "
+             "memory, with a date or about a record. A due one is shown to every agent "
+             "when it connects; one about a record comes up when that record is read. "
+             "Leave it off in a memory whose content may be read aloud.")
+    link = (f" <a href='/reminders'>{esc(t('Open and archived reminders'))} →</a>"
+            if on else "")
+    return (
+        f"<h3 id=reminders>{esc(t('Reminders'))}</h3>"
+        f"<p class=muted>{esc(hint)}{link}</p>"
+        f"<form method=post action='/settings/reminders'>{csrf_field(request)}"
+        f"<p><label><input type=checkbox name=enabled value=1{' checked' if on else ''}> "
+        f"{esc(t('Let the agents use reminders in this memory'))}</label></p>"
+        f"<p>{esc(t('Keep finished reminders for (days)'))} "
+        f"<input name=retention_days type=number min=0 max=3650 size=5"
+        f" value='{esc(cfg['retention_days'])}'><br>"
+        f"<span class=muted>{esc(t('After that a finished reminder is removed for good, '
+                                   'its history included. 0 keeps them for ever.'))}"
+        f"</span></p>"
+        f"<button type=submit>{esc(t('Save'))}</button></form>")
+
+
+async def save_reminders(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    form = await request.form()
+    if not await check_csrf(request, form):
+        return _err(t("CSRF token mismatch."), "/settings")
+    try:
+        reminders.save_config(STORE, enabled=bool(form.get("enabled")),
+                              retention_days=int(form.get("retention_days") or 0))
+    except ValueError as e:
+        return _err(str(e), "/settings#reminders")
+    return RedirectResponse("/settings#reminders", 303)
+
+
+def _reminder_form(request: Request, m: dict, action: str, label: str) -> str:
+    return (f"<form method=post action='/reminders/act' class=inline>{csrf_field(request)}"
+            f"<input type=hidden name=ns value='{esc(m['namespace'])}'>"
+            f"<input type=hidden name=name value='{esc(m['name'])}'>"
+            f"<input type=hidden name=action value='{esc(action)}'>"
+            f"<button type=submit class=ghost>{esc(t(label))}</button></form>")
+
+
+def _reminder_about(m: dict) -> str:
+    refs = (m.get("reminder") or {}).get("about") or []
+    return _record_links(refs).replace(" ↔ ", ", ") if refs else ""
+
+
+async def reminders_page(request: Request):
+    """Open reminders and the archive of finished ones. The agents create and finish
+    them; this page is for looking, and for clearing one out by hand."""
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    ov = await run_in_threadpool(reminders.overview, STORE)
+
+    def link(m):
+        return (f"<a href='/memory?ns={quote_plus(m['namespace'])}"
+                f"&name={quote_plus(m['name'])}'>{esc(m['namespace'])}/{esc(m['name'])}</a>")
+
+    rows = []
+    for m in ov["open"]:
+        r = m.get("reminder") or {}
+        rows.append(f"<tr><td>{esc((r.get('due') or '')[:16].replace('T', ' '))}</td>"
+                    f"<td>{link(m)}</td><td>{esc(m.get('description', ''))}</td>"
+                    f"<td>{_reminder_about(m)}</td><td>{esc(m.get('author', ''))}</td>"
+                    f"<td>{_reminder_form(request, m, 'done', 'Mark done')}</td></tr>")
+    open_tbl = (f"<table><thead><tr><th>{esc(t('due'))}</th><th>{esc(t('record'))}</th>"
+                f"<th>{esc(t('what to say'))}</th><th>{esc(t('about'))}</th>"
+                f"<th>{esc(t('who'))}</th><th></th></tr></thead>"
+                f"<tbody>{''.join(rows)}</tbody></table>" if rows
+                else f"<p class=ok>{esc(t('Nothing open.'))}</p>")
+    drows = []
+    for m in ov["done"][:500]:
+        r = m.get("reminder") or {}
+        drows.append(f"<tr><td>{esc(local_time(r.get('done_at', '')))}</td>"
+                     f"<td>{esc(r.get('done_by', ''))}</td><td>{link(m)}</td>"
+                     f"<td>{esc(m.get('description', ''))}</td>"
+                     f"<td>{_reminder_form(request, m, 'reopen', 'Reopen')}"
+                     f"{_reminder_form(request, m, 'delete', 'Delete')}</td></tr>")
+    done_tbl = (f"<table><thead><tr><th>{esc(t('finished'))}</th><th>{esc(t('who'))}</th>"
+                f"<th>{esc(t('record'))}</th><th>{esc(t('what to say'))}</th><th></th>"
+                f"</tr></thead><tbody>{''.join(drows)}</tbody></table>" if drows
+                else f"<p class=muted>{esc(t('The archive is empty.'))}</p>")
+    cfg = reminders.config(STORE)
+    off = ("" if cfg["enabled"] else
+           f"<p class=warn>{esc(t('Reminders are off: agents cannot create them and none is delivered.'))} "
+           f"<a href='/settings#reminders'>{esc(t('Settings'))}</a></p>")
+    days = int(cfg.get("retention_days") or 0)
+    keep = (t("Finished reminders are kept for {days} days, then removed for good.").format(days=days)
+            if days else t("Finished reminders are kept for ever."))
+    body = (f"<h2>{esc(t('Reminders'))}</h2>{off}"
+            f"<h3>{esc(t('Open'))}</h3>{open_tbl}"
+            f"<h3>{esc(t('Archive'))}</h3><p class=muted>{esc(keep)}</p>{done_tbl}")
+    return layout(t("Reminders"), body, wide=True)
+
+
+async def reminders_act(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    form = await request.form()
+    if not await check_csrf(request, form):
+        return _err(t("CSRF token mismatch."), "/reminders")
+    ns, name = str(form.get("ns", "")), str(form.get("name", ""))
+    action = form.get("action", "")
+    try:
+        if action in ("done", "reopen"):
+            current = STORE.read(ns, name)
+            rem = reminders.build(current.get("reminder"), namespace=ns, agent="owner",
+                                  done=(action == "done"))
+            STORE.update(namespace=ns, name=name, agent="owner", reminder=rem,
+                         _trusted=True, note=f"{action} from the admin web")
+        elif action == "delete":
+            STORE.purge(ns, name, agent="owner")
+    except (FileNotFoundError, ValueError) as e:
+        return _err(str(e), "/reminders")
+    return RedirectResponse("/reminders", 303)
+
+
 def _upkeep_line() -> str:
     """One line on the overview, only while upkeep is on."""
     if not upkeep.enabled(STORE):
@@ -1525,6 +1649,7 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
         f"{_restore_section(request)}"
         f"{_updates_section(request)}"
         f"{_upkeep_section(request)}"
+        f"{_reminders_section(request)}"
         f"<h3>{esc(t('Master passphrase'))}</h3>")
 
     if not can_remember:
@@ -2194,6 +2319,9 @@ routes = [
     Route("/settings/upkeep", save_upkeep, methods=["POST"]),
     Route("/upkeep", upkeep_page),
     Route("/upkeep/overrule", upkeep_overrule, methods=["POST"]),
+    Route("/settings/reminders", save_reminders, methods=["POST"]),
+    Route("/reminders", reminders_page),
+    Route("/reminders/act", reminders_act, methods=["POST"]),
     Route("/settings/updates/check", check_updates, methods=["POST"]),
     Route("/settings/restore", restore_upload, methods=["POST"]),
     Route("/settings/restore/apply", restore_apply, methods=["POST"]),

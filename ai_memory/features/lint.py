@@ -404,9 +404,59 @@ def check_unread(records: list[dict], *, min_age_days: int = UNREAD_AFTER_DAYS,
     return out
 
 
+REMINDER_OVERDUE_DAYS = 30
+
+
+def check_reminders(records: list[dict]) -> list[dict]:
+    """Reminders that will never be delivered, or have been ignored for a month.
+
+    A reminder is the one record the server brings up unasked (features/reminders.py),
+    so its failure is silent by nature: one with no due date and no subject, or whose
+    subject was deleted, simply never comes up again.
+    """
+    known = {f"{r['namespace']}/{r['name']}" for r in records}
+    now = datetime.now(timezone.utc)
+    out = []
+    for r in records:
+        if r.get("type") != "reminder":
+            continue
+        rem = r.get("reminder") or {}
+        if rem.get("status") == "done":
+            continue
+        due, about = rem.get("due"), rem.get("about") or []
+        if not due and not about:
+            out.append(_finding("broken", "reminder-invalid", r["namespace"], r["name"],
+                                "a reminder with neither `due` nor `about` is never "
+                                "delivered: give it one, or change its type"))
+            continue
+        missing = [a for a in about if a not in known]
+        if missing and not due and len(missing) == len(about):
+            out.append(_finding("broken", "reminder-orphan", r["namespace"], r["name"],
+                                f"it is about {', '.join(missing)}, which no longer "
+                                f"exists, so it will never come up"))
+        if due:
+            try:
+                when = datetime.fromisoformat(due)
+                if when.tzinfo is None:
+                    when = when.astimezone()
+                late = (now - when).days
+            except ValueError:
+                continue
+            if late >= REMINDER_OVERDUE_DAYS:
+                out.append(_finding("stale", "reminder-overdue", r["namespace"], r["name"],
+                                    f"due {due[:10]}, {late} days ago, and still open: "
+                                    f"done, moved or dropped?"))
+    return out
+
+
 CHECKS = (check_links, check_pending, check_tags, check_empty, check_unverified,
           check_unsourced_numbers, check_unread, check_unstructured,
-          check_long_description)
+          check_long_description, check_reminders)
+# These judge a record as a piece of knowledge: is it tagged, verified, read, filled in.
+# A reminder is a note-to-self with a lifetime of days; holding it to them would bury
+# the real findings under one complaint per reminder.
+NOT_FOR_REMINDERS = (check_pending, check_tags, check_empty, check_unverified,
+                     check_unsourced_numbers, check_unread, check_unstructured)
 OPTIONAL_CHECKS = (check_lonely_tags,)
 
 
@@ -423,9 +473,11 @@ def run(records: list[dict], *, include_optional: bool = False,
     order = {"broken": 0, "stale": 1, "hygiene": 2}
     checks = CHECKS + (OPTIONAL_CHECKS if include_optional else ())
     findings = []
+    knowledge = [r for r in records if r.get("type") != "reminder"]
     for check in checks:
-        findings.extend(check(records, since=reads_since) if check is check_unread
-                        else check(records))
+        subject = knowledge if check in NOT_FOR_REMINDERS else records
+        findings.extend(check(subject, since=reads_since) if check is check_unread
+                        else check(subject))
     findings.sort(key=lambda f: (order.get(f["severity"], 9), f["namespace"], f["name"]))
     return findings
 

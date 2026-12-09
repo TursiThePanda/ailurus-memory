@@ -489,6 +489,42 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert not upk.enabled(s)
     print("upkeep OK")
 
+    # reminders: off by default, a switch and a retention in Settings, a page to look at
+    from ai_memory.features import reminders as rem
+    with mock.patch.object(webapp.cli, "autostart_status",
+                           return_value={"service": False, "indicator": None}):
+        page = c.get("/settings").text
+        assert "Let the agents use reminders" in page and not rem.enabled(s)
+        r = c.post("/settings/reminders", follow_redirects=False,
+                   data={"csrf": csrf_of(page), "enabled": "1", "retention_days": "90"})
+        assert r.status_code == 303 and rem.config(s) == {"enabled": True, "retention_days": 90}
+        r = c.post("/settings/reminders",
+                   data={"csrf": csrf_of(c.get("/settings").text), "retention_days": "-5"})
+        assert "retention must be" in r.text and rem.config(s)["retention_days"] == 90
+    s.write(content="", description="Renew the certificate", agent="claude",
+            namespace="shared", name="r-web", type="reminder",
+            reminder={"status": "open", "due": "2026-01-01"})
+    pg = c.get("/reminders").text
+    assert "Renew the certificate" in pg and "Mark done" in pg and "Archive" in pg
+    r = c.post("/reminders/act", follow_redirects=False,
+               data={"csrf": csrf_of(pg), "ns": "shared", "name": "r-web", "action": "done"})
+    assert r.status_code == 303
+    assert s.read("shared", "r-web")["reminder"]["status"] == "done"
+    assert s.read("shared", "r-web")["reminder"]["done_by"] == "owner"
+    pg = c.get("/reminders").text
+    assert "Reopen" in pg and "Nothing open." in pg
+    r = c.post("/reminders/act", data={"ns": "shared", "name": "r-web", "action": "delete"})
+    assert "CSRF" in r.text, "no token, no change"
+    c.post("/reminders/act", data={"csrf": csrf_of(pg), "ns": "shared", "name": "r-web",
+                                   "action": "delete"})
+    assert not any(m["name"] == "r-web" for m in s.list()), "delete removes it for good"
+    assert "The archive is empty." in c.get("/reminders").text
+    # the version history of a record shows why each change was made
+    s.write(content="a", description="noted", agent="claude", namespace="shared",
+            name="noted", note="the reason for it")
+    assert "the reason for it" in c.get("/memory?ns=shared&name=noted").text
+    print("reminders OK")
+
     # logout
     assert c.get("/logout").status_code == 405, "logout is POST-only"
     r = c.post("/logout", follow_redirects=False)

@@ -4,6 +4,49 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [Unreleased]
+
+### Added
+- **The timeline: `memory_audit` says what changed and why.** Each row now carries
+  `changed` (the `##` sections that differ from the previous version, `new` for a first
+  write, `+ Title` / `- Title` for a section added or removed, plus `description`,
+  `tags`, `type`) and `chars` (the size difference). Nothing new is stored for it: the
+  history table has always kept every version, the difference is worked out on read.
+- **`memory_audit(group="day")`** folds the rows into one entry per day and record, with
+  the number of saves, who, what changed and the notes in order. It answers "what did
+  we do last week". `limit` defaults to 500 saves when grouped.
+- **`note` on `memory_write`, `memory_update` and `memory_edit`**: one optional
+  sentence on why the change was made, like a commit message. It is kept with that
+  version, shown by `memory_audit` and `memory_history`, and in the record's history
+  in the admin web. Cut at 300 characters.
+- **Reminders** (off by default, *Settings* → *Reminders*): the memory can bring
+  something up later by itself. A reminder is a record of type `reminder` with a `due`
+  date, an `about` list of records it concerns, or both. Agents create one with
+  `memory_write(..., due=..., about=[...])` and finish it with
+  `memory_update(..., done=true)`. No new tool.
+  - A due reminder is put at the **head** of the instructions every agent receives on
+    connect (at most 5 lines, 600 characters), filtered by what that agent may read.
+    At the head because clients cut long instructions; Claude Code stops at 4,096
+    characters.
+  - One with `about` comes back in a `reminders` list when a record it names is read or
+    written.
+  - A finished reminder stays findable (`memory_list(type="reminder")`, search) and is
+    removed for good, history included, after a retention period (180 days by default,
+    0 keeps them for ever). The timeline keeps one `purge` row.
+  - A new page `/reminders` in the admin web lists open and archived reminders.
+  - `memory_lint` reports a reminder that can never be delivered (`reminder-invalid`,
+    `reminder-orphan`) and one overdue for 30 days (`reminder-overdue`); a due line
+    that old asks the agent to check with the user whether to drop it.
+
+### Changed
+- Reminders are left out of the lint checks meant for knowledge records (tags,
+  verification, unread, headings).
+
+### Compatibility
+- Every new parameter is optional and every existing response field is unchanged, so
+  clients that call the tools with hand-built requests keep working. A record's summary
+  gains a `reminder` key only when the record is a reminder.
+
 ## [1.6.3] — 2026-12-07
 
 ### Added

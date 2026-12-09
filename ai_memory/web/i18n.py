@@ -13,6 +13,24 @@ LANGS = {"en": "English", "cs": "Čeština"}
 _lang: ContextVar[str] = ContextVar("lang", default=DEFAULT_LANG)
 
 CS = {
+    # reminders (1.7.0)
+    'Off by default. With it on, the AI agents can leave reminders in this memory, with a date or about a record. A due one is shown to every agent when it connects; one about a record comes up when that record is read. Leave it off in a memory whose content may be read aloud.': 'Ve výchozím stavu vypnuto. Když to zapneš, AI agenti si můžou v téhle paměti nechávat připomínky, s datem nebo k některému záznamu. Splatnou dostane každý agent při připojení; připomínka k záznamu se ozve, když se ten záznam čte. Nech to vypnuté v paměti, jejíž obsah se může číst nahlas.',
+    'Open and archived reminders': 'Otevřené a archivované připomínky',
+    'Reminders': 'Připomínky',
+    'Let the agents use reminders in this memory': 'Povolit agentům připomínky v téhle paměti',
+    'Keep finished reminders for (days)': 'Vyřízené připomínky držet (dní)',
+    'After that a finished reminder is removed for good, its history included. 0 keeps them for ever.': 'Potom se vyřízená připomínka smaže nadobro, i s historií. 0 je drží napořád.',
+    'Mark done': 'Označit jako vyřízenou',
+    'due': 'termín',
+    'what to say': 'co připomenout',
+    'about': 'k záznamu',
+    'finished': 'vyřízeno',
+    'The archive is empty.': 'Archiv je prázdný.',
+    'Reminders are off: agents cannot create them and none is delivered.': 'Připomínky jsou vypnuté: agenti je nemůžou zakládat a žádná se nedoručí.',
+    'Finished reminders are kept for {days} days, then removed for good.': 'Vyřízené připomínky se drží {days} dní, pak se smažou nadobro.',
+    'Finished reminders are kept for ever.': 'Vyřízené připomínky se drží napořád.',
+    'Archive': 'Archiv',
+    'why': 'proč',
     # memory upkeep (1.6.1)
     'Off by default. With it on, the AI agents keep the memory in order as they work: a record they read comes with the problems found in it. Safe ones (broken links, missing tags or descriptions, missing headings) they fix on their own; questions only you can answer they raise only when you bring the subject up yourself.': 'Ve výchozím stavu vypnuto. Když to zapneš, AI agenti při práci udržují paměť v pořádku: záznam, který čtou, přijde i s problémy, které v něm server našel. Bezpečné (rozbité odkazy, chybějící tagy nebo popis, chybějící nadpisy) opraví sami; otázky, na které umíš odpovědět jen ty, položí jen tehdy, když to téma otevřeš sám.',
     'What the agents see and did': 'Co agenti vidí a co udělali',

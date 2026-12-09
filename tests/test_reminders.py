@@ -1,0 +1,228 @@
+"""Test of reminders (features/reminders.py) and their wiring into the MCP tools.
+
+What it has to guarantee, from the owner's decisions of 2026-12-09: agents create
+reminders on their own; a due one reaches every agent unasked, at the HEAD of the
+connection instructions (clients cut the tail); a finished one is archived, still
+findable, and removed for good after the retention period. And the same rule as
+upkeep: OFF by default, nothing said and nothing accepted while it is off.
+"""
+
+import os as _os
+import sys as _sys
+
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+import os
+import sys
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+
+from ai_memory.core.store import SecureStore
+from ai_memory.features import lint, reminders, upkeep
+from ai_memory.server import server
+
+PW = "reminders-test-passphrase"
+ok = True
+
+
+def check(label: str, cond: bool) -> None:
+    global ok
+    ok = ok and cond
+    print(f"  {'OK  ' if cond else 'FAIL'} {label}")
+
+
+def refused(fn, *args, **kwargs) -> bool:
+    try:
+        fn(*args, **kwargs)
+    except ValueError:
+        return True
+    return False
+
+
+TODAY = date.today()
+YESTERDAY = (TODAY - timedelta(days=1)).isoformat()
+NEXT_WEEK = (TODAY + timedelta(days=7)).isoformat()
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    s = SecureStore(os.path.join(tmp, "memory.db"), PW)
+    server.STORE = s
+    server.MODE_HTTP = False
+    upkeep.invalidate()
+    s.write(content="The project.", description="project x", agent="claude",
+            namespace="shared", name="project-x", tags=["dev"], new_tags=["dev"])
+
+    # --- off by default ---
+    check("off by default", reminders.enabled(s) is False)
+    check("off: a reminder cannot be created",
+          refused(server.memory_write, "", "check the cert", namespace="shared",
+                  name="r-cert", due=YESTERDAY))
+    check("off: nothing was written", not s.list(type="reminder"))
+    check("off: instructions say nothing", "REMINDERS DUE" not in server._build_instructions())
+
+    reminders.save_config(s, enabled=True, retention_days=180)
+
+    # --- creating ---
+    out = server.memory_write("Renew before it expires.", "Check the wildcard certificate",
+                              namespace="shared", name="r-cert", due=YESTERDAY,
+                              note="asked by the user")
+    check("`due` alone makes the record a reminder",
+          out["type"] == "reminder" and out["reminder"] == {"status": "open", "due": YESTERDAY})
+    out = server.memory_write("", "Run the health check first", namespace="shared",
+                              name="r-health", about=["project-x"])
+    check("`about` with a bare name means the reminder's own namespace",
+          out["reminder"]["about"] == ["shared/project-x"])
+    check("a reminder with neither due nor about is refused",
+          refused(server.memory_write, "", "nothing", namespace="shared", name="r-none",
+                  type="reminder"))
+    check("a bad date is refused",
+          refused(server.memory_write, "", "x", namespace="shared", name="r-bad",
+                  due="next tuesday"))
+    check("due/about on a record of another type is refused",
+          refused(server.memory_write, "x", "x", namespace="shared", name="n1",
+                  type="project", due=YESTERDAY))
+    check("a date-time without an offset gets the server's",
+          reminders.parse_due("2026-12-15T09:00").startswith("2026-12-15T09:00")
+          and len(reminders.parse_due("2026-12-15T09:00")) > 16)
+    server.memory_write("", "Later", namespace="shared", name="r-later", due=NEXT_WEEK)
+    check("a reminder does not get the look-alike warning", "similar" not in out)
+
+    # --- delivery: the connection ---
+    text = server._build_instructions()
+    check("a due reminder opens the instructions", text.startswith("REMINDERS DUE (1)"))
+    check("with its name, date and what to say",
+          f"- shared/r-cert (due {YESTERDAY}): Check the wildcard certificate" in text)
+    check("one not yet due is not there", "r-later" not in text.split("\n\n")[0])
+    check("the rest of the handshake follows unchanged",
+          "Shared memory for multiple AI agents" in text and "INDEX" in text)
+    block = reminders.agent_notice(s)
+    check("the block says how to finish one", "done=true" in block)
+
+    for i in range(8):
+        server.memory_write("", f"Chore number {i} " + "with a long description " * 8,
+                            namespace="shared", name=f"r-chore-{i}", due=YESTERDAY)
+    block = reminders.agent_notice(s)
+    check("more than the cap: says how many, shows at most MAX_DUE",
+          block.startswith("REMINDERS DUE (9, showing") and
+          block.count("\n- ") <= reminders.MAX_DUE)
+    check("the block stays inside its budget", len(block) <= reminders.MAX_BLOCK_CHARS)
+    for i in range(8):
+        s.purge("shared", f"r-chore-{i}")
+
+    old = (TODAY - timedelta(days=reminders.OVERDUE_DAYS + 5)).isoformat()
+    server.memory_write("", "Forgotten", namespace="shared", name="r-old", due=old)
+    block = reminders.agent_notice(s)
+    check("the most recently due comes first, the stale one last",
+          block.index("r-cert") < block.index("r-old"))
+    check("a long-overdue one asks for a decision", "ask the user whether to drop it" in block)
+
+    # --- delivery: reading the record it is about ---
+    got = server.memory_read("shared", "project-x").get("reminders", [])
+    check("reading the subject brings the reminder up",
+          [g["name"] for g in got] == ["r-health"]
+          and got[0]["description"] == "Run the health check first")
+    check("an unrelated record carries none",
+          "reminders" not in server.memory_read("shared", "r-cert"))
+    check("writing the subject brings it up too",
+          "reminders" in server.memory_update("shared", "project-x", description="project x!"))
+    server.memory_update("shared", "r-health", due=NEXT_WEEK)
+    got = server.memory_read("shared", "project-x")["reminders"][0]
+    check("with a future date it says it is not due yet",
+          got["due"] == NEXT_WEEK and got["is_due"] is False)
+
+    # --- finishing: the archive ---
+    out = server.memory_update("shared", "r-cert", done=True, note="renewed today")
+    check("done: status, who and when",
+          out["reminder"]["status"] == "done" and out["reminder"]["done_by"]
+          and out["reminder"]["due"] == YESTERDAY)
+    check("a finished reminder is no longer delivered",
+          "r-cert" not in reminders.agent_notice(s))
+    check("but it is still listed and found",
+          any(m["name"] == "r-cert" for m in server.memory_list(type="reminder"))
+          and any(h["name"] == "r-cert" for h in server.memory_search("wildcard")))
+    server.memory_update("shared", "r-health", done=True)
+    check("a finished about-reminder stops riding along",
+          "reminders" not in server.memory_read("shared", "project-x"))
+    out = server.memory_update("shared", "r-cert", done=False)
+    check("done=false reopens it", out["reminder"]["status"] == "open"
+          and "done_at" not in out["reminder"])
+    server.memory_update("shared", "r-cert", done=True)
+
+    # --- rewriting the text keeps the reminder fields ---
+    out = server.memory_update("shared", "r-later", description="Later, really")
+    check("an update of the text keeps due", out["reminder"]["due"] == NEXT_WEEK)
+    out = server.memory_write("new text", "Later still", namespace="shared", name="r-later",
+                              type="reminder")
+    check("so does an overwrite that does not restate it", out["reminder"]["due"] == NEXT_WEEK)
+    out = server.memory_update("shared", "r-later", type="note")
+    check("changing the type away drops the fields", "reminder" not in out)
+    check("clearing the only field is refused",
+          refused(server.memory_update, "shared", "r-old", due=""))
+
+    # --- other types are untouched ---
+    check("ordinary records have no `reminder` key",
+          "reminder" not in server.memory_read("shared", "project-x")
+          and all("reminder" not in m for m in server.memory_list(type="note")))
+    check("reminders do not show up under another type",
+          all(m["type"] != "reminder" for m in server.memory_list(type="project")))
+
+    # --- lint ---
+    s.write(content="", description="by hand", agent="owner", namespace="shared",
+            name="r-broken", type="reminder")
+    s.write(content="", description="orphan", agent="claude", namespace="shared",
+            name="r-orphan", type="reminder",
+            reminder={"status": "open", "about": ["shared/deleted-long-ago"]})
+    found = lint.run(s.dump())
+    by = {(f["check"], f["name"]) for f in found}
+    check("lint: a reminder with no fields", ("reminder-invalid", "r-broken") in by)
+    check("lint: a reminder about a record that is gone", ("reminder-orphan", "r-orphan") in by)
+    check("lint: overdue for a month", ("reminder-overdue", "r-old") in by)
+    check("lint: reminders are not nagged about tags or content",
+          not any(f["check"] in ("untagged", "empty", "unread") and f["name"].startswith("r-")
+                  and s.read("shared", f["name"])["type"] == "reminder" for f in found))
+    check("upkeep treats them as questions for the user",
+          upkeep.fix_for({"check": "reminder-overdue"}) == "ask_user")
+
+    # --- retention ---
+    in_200_days = datetime.now(timezone.utc) + timedelta(days=200)
+    in_100_days = datetime.now(timezone.utc) + timedelta(days=100)
+    check("inside the retention period nothing goes",
+          reminders.purge_expired(s, now=in_100_days) == [])
+    gone = reminders.purge_expired(s, now=in_200_days)
+    check("after it, finished reminders are removed", sorted(gone) ==
+          ["shared/r-cert", "shared/r-health"])
+    check("open ones stay", any(m["name"] == "r-old" for m in s.list(type="reminder")))
+    check("the record is gone", not any(m["name"] == "r-cert" for m in s.list()))
+    check("and so is its history", s.history("shared", "r-cert")[0]["action"] == "purge"
+          and len(s.history("shared", "r-cert")) == 1)
+    row = next(r for r in server.memory_audit() if r["name"] == "r-cert")
+    check("the timeline keeps one row saying it was purged",
+          row["action"] == "purge" and row["agent"] == "retention")
+    reminders.save_config(s, enabled=True, retention_days=0)
+    server.memory_update("shared", "r-old", done=True)
+    check("retention 0 keeps them for ever",
+          reminders.purge_expired(s, now=in_200_days + timedelta(days=3650)) == [])
+    check("a silly retention is refused",
+          refused(reminders.save_config, s, enabled=True, retention_days=-1))
+
+    # --- ACL ---
+    server.memory_write("", "Private chore", namespace="vault", name="r-private",
+                        due=YESTERDAY)
+    check("a reminder in an unreadable namespace is not delivered",
+          "r-private" not in reminders.agent_notice(s, "guest", lambda ns: ns != "vault")
+          and "r-private" in reminders.agent_notice(s))
+
+    # --- move keeps the fields ---
+    server.memory_move("vault", "r-private", "shared")
+    check("a move keeps due and status",
+          s.read("shared", "r-private")["reminder"]["due"] == YESTERDAY)
+
+    # --- off again ---
+    reminders.save_config(s, enabled=False, retention_days=180)
+    check("off again: nothing delivered",
+          "REMINDERS DUE" not in server._build_instructions()
+          and "reminders" not in server.memory_read("shared", "project-x"))
+    check("off again: existing reminders are kept",
+          any(m["name"] == "r-private" for m in s.list(type="reminder")))
+    s.close()
+
+print("\nREMINDERS OK" if ok else "\nREMINDERS FAILED")
+sys.exit(0 if ok else 1)

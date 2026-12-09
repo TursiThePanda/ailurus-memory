@@ -62,6 +62,9 @@ FIX_BY_CHECK = {
     "pending": "ask_user",
     "unverified": "ask_user",
     "overlap": "ask_user",
+    "reminder-invalid": "ask_user",
+    "reminder-orphan": "ask_user",
+    "reminder-overdue": "ask_user",
     "unsourced-numbers": "note",
     "lonely-tag": "note",
 }
