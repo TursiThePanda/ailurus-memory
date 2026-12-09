@@ -179,6 +179,80 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("clearing the only field is refused",
           refused(server.memory_update, "shared", "r-old", due=""))
 
+    # --- the three ways a reminder used to get lost (review of 2026-12-09) ---
+    server.memory_write("", "Renew the licence", namespace="shared", name="r-lic",
+                        due=YESTERDAY)
+    out = server.memory_write("More detail on how.", "Renew the licence, see below",
+                              namespace="shared", name="r-lic")
+    check("rewriting the text with a plain memory_write keeps it a reminder",
+          out["type"] == "reminder" and out["reminder"]["due"] == YESTERDAY
+          and "r-lic" in reminders.agent_notice(s))
+    out = server.memory_write("x", "Auto named reminder", namespace="shared", due=YESTERDAY)
+    again = server.memory_write("y", "Auto named reminder", namespace="shared")
+    check("also when the name was derived from the description",
+          again["name"] == out["name"] and again["type"] == "reminder")
+    s.purge("shared", out["name"])
+
+    server.memory_update("shared", "r-lic", done=True)
+    out = server.memory_write("", "Renew the licence", namespace="shared", name="r-lic",
+                              due=YESTERDAY)
+    check("a finished reminder's name used again starts open",
+          out["reminder"] == {"status": "open", "due": YESTERDAY}
+          and "r-lic" in reminders.agent_notice(s))
+    server.memory_update("shared", "r-lic", done=True)
+    out = server.memory_update("shared", "r-lic", due=NEXT_WEEK)
+    check("a new date on a finished reminder reopens it",
+          out["reminder"]["status"] == "open" and "done_at" not in out["reminder"])
+    out = server.memory_update("shared", "r-lic", done=True, due=YESTERDAY)
+    check("done=true together with a date stays done", out["reminder"]["status"] == "done")
+    s.purge("shared", "r-lic")
+
+    check("an existing knowledge record cannot be retyped into a reminder",
+          refused(server.memory_update, "shared", "project-x", type="reminder",
+                  due=YESTERDAY)
+          and refused(server.memory_write, "", "x", namespace="shared", name="project-x",
+                      due=YESTERDAY)
+          and s.read("shared", "project-x")["type"] == "note")
+
+    # purge is the only thing that destroys history: fence it
+    s.write(content="old knowledge", description="cert notes", agent="claude",
+            namespace="shared", name="cert")
+    s.delete("shared", "cert", agent="claude")
+    server.memory_write("", "Check cert", namespace="shared", name="cert", due=YESTERDAY)
+    check("purging by type refuses a record of another type",
+          s.purge("shared", "project-x", only_type="reminder")["purged"] is None
+          and s.read("shared", "project-x")["content"])
+    check("the check runs under the lock and can veto",
+          s.purge("shared", "cert", only_type="reminder", check=lambda p: False)["purged"]
+          is None)
+    s.purge("shared", "cert", only_type="reminder")
+    left = s.history("shared", "cert")
+    check("a reminder under a reused name: the earlier record's history survives",
+          [h["action"] for h in left] == ["write", "delete", "purge"]
+          and left[0]["content"] == "old knowledge")
+
+    # --- dates that would fail silently ---
+    check("a year far out of range is refused",
+          refused(reminders.parse_due, "0001-01-01") and refused(reminders.parse_due, "9999-12-31"))
+    s.write(content="", description="hand made", agent="owner", namespace="shared",
+            name="r-naive", type="reminder",
+            reminder={"status": "open", "due": "2026-01-01T09:00"})
+    s.write(content="", description="garbage", agent="owner", namespace="shared",
+            name="r-garbage", type="reminder", reminder={"status": "open", "due": "soon"})
+    block = reminders.agent_notice(s)
+    check("a stored date without an offset still works, garbage is skipped, nobody loses the block",
+          "r-naive" in block and "r-garbage" not in block and "r-old" in block)
+    s.purge("shared", "r-naive"); s.purge("shared", "r-garbage")
+
+    server.memory_write("", "y" * 3000, namespace="shared", name="r-wordy", about=["project-x"])
+    hint = [h for h in server.memory_read("shared", "project-x")["reminders"]
+            if h["name"] == "r-wordy"][0]
+    check("a hint's description is capped", len(hint["description"]) <= reminders.MAX_HINT_CHARS)
+    s.purge("shared", "r-wordy")
+    before = s.read_stats()
+    server.memory_update("shared", "r-old", description="Forgotten!")
+    check("looking before a write is not counted as a read", s.read_stats() == before)
+
     # --- other types are untouched ---
     check("ordinary records have no `reminder` key",
           "reminder" not in server.memory_read("shared", "project-x")

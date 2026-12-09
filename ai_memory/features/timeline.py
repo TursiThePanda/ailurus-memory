@@ -135,10 +135,20 @@ def audit(store, *, limit: int | None = None, since: str | None = None,
         raise ValueError("group must be 'day' or omitted")
     # grouping is asked for a period, not for a number of rows: a week of real work is
     # a few hundred saves, and cutting it at 50 would silently drop the first days
-    want = limit if limit is not None else (500 if group else 50)
-    rows = store.audit(limit=min(want * 3, 500) if readable else want, since=since,
-                       agent=agent, namespace=namespace, viewer=viewer, detail=True)
-    if readable:
-        rows = [r for r in rows if readable(r["namespace"])][:want]
+    want = max(1, min(limit if limit is not None else (500 if group else 50), 500))
+    # The caller's ACL goes into the query. Filtering afterwards (as before 1.7.0) let
+    # a busy namespace the caller cannot read fill the limit and hide everything else.
+    allowed = ([ns for ns in store.history_namespaces() if readable(ns)]
+               if readable else None)
+    rows = store.audit(limit=want, since=since, agent=agent, namespace=namespace,
+                       viewer=viewer, detail=True, namespaces=allowed)
+    capped = len(rows) >= want
     rows = [describe(r) for r in rows]
-    return by_day(rows) if group == "day" else rows
+    if group != "day":
+        return rows
+    days = by_day(rows)
+    if capped and days:
+        # the limit cut the period short somewhere inside the oldest day shown: say so
+        # rather than present half a day (and nothing before it) as the whole story
+        days[-1]["partial"] = True
+    return days

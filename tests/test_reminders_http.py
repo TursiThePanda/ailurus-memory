@@ -23,7 +23,7 @@ import tempfile
 import time
 from datetime import date, timedelta
 
-from mcp import ClientSession
+from mcp import Client, ClientSession
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from ai_memory.core.store import SecureStore
 from ai_memory.features import reminders
@@ -119,6 +119,21 @@ async def run(key_wide: str, key_narrow: str) -> bool:
     check("each agent gets its own: narrow sees the shared one only",
           narrow.startswith("REMINDERS DUE (1)") and "r-cert" in narrow
           and "r-private" not in narrow)
+
+    # The route newer clients use (Claude Code among them): `server/discover` instead
+    # of the `initialize` result. Until 1.7.0 it returned the static text only.
+    for key, who in ((key_wide, "wide"), (key_narrow, "narrow")):
+        async with create_mcp_http_client(headers={"Authorization": f"Bearer {key}"}) as http:
+            async with Client(streamable_http_client(URL, http_client=http), mode="auto") as c:
+                seen = c.instructions or ""
+        check(f"server/discover delivers the dynamic text too ({who})",
+              "INDEX (" in seen and "Shared memory for multiple AI agents" in seen)
+        if who == "wide":
+            check("server/discover: a due reminder comes first",
+                  seen.startswith("REMINDERS DUE") and "r-private" in seen)
+        else:
+            check("server/discover: built for the agent that asked",
+                  "r-private" not in seen)
 
     async with connect(key_narrow) as s:
         after = (await s.initialize()).instructions or ""

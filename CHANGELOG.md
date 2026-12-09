@@ -39,6 +39,12 @@ private repository; their entries are summaries of its history.
     that old asks the agent to check with the user whether to drop it.
 
 ### Changed
+- `memory_audit` applies the caller's readable namespaces inside the query, so a busy
+  namespace the caller cannot read no longer uses up the limit. The history table has
+  an index for the "previous version" lookup.
+- An existing record of another type cannot be turned into a reminder: finished
+  reminders are purged with their history, and a knowledge record must never get onto
+  that path. Give the reminder its own name and point at the record with `about`.
 - Reminders are left out of the lint checks meant for knowledge records (tags,
   verification, unread, headings).
 

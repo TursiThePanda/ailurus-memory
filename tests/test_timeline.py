@@ -106,8 +106,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     row = server.memory_audit()[0]
     check("a delete row has no `changed`", row["action"] == "delete" and "changed" not in row)
     server.memory_write("gone soon, again", "temp", namespace="shared", name="temp")
-    check("re-creating a deleted record compares with its last version",
-          server.memory_audit()[0]["changed"] != ["new"])
+    check("a name used again after a delete is a new record, not an edit",
+          server.memory_audit()[0]["changed"] == ["new"])
 
     # --- by day ---
     days = server.memory_audit(group="day")
@@ -142,6 +142,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     days = timeline.audit(s, readable=lambda ns: ns != "vault", group="day")
     check("and so are they when grouped",
           all(r["namespace"] != "vault" for d in days for r in d["records"]))
+    check("a period that fits is not marked partial", "partial" not in days[-1])
+
+    # a busy namespace the caller cannot read must not use up the limit
+    for i in range(30):
+        s.write(content=f"noise {i}", description="noise", agent="other",
+                namespace="vault", name="hidden")
+    rows = timeline.audit(s, limit=5, readable=lambda ns: ns != "vault")
+    check("the limit is spent on rows the caller may read",
+          len(rows) == 5 and all(r["namespace"] == "shared" for r in rows))
+    check("no readable namespace at all: nothing, not an error",
+          timeline.audit(s, readable=lambda ns: False) == [])
+    days = timeline.audit(s, limit=3, group="day")
+    check("a grouped view cut by the limit says so on its oldest day",
+          days[-1].get("partial") is True)
+    check("the history lookup has its index",
+          any(r[1] == "history_record" for r in s.db.execute("PRAGMA index_list(history)")))
     s.close()
 
 print("\nTIMELINE OK" if ok else "\nTIMELINE FAILED")

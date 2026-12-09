@@ -29,7 +29,7 @@ from ai_memory.features import timeline
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.core import paths
-from ai_memory.core.store import SecureStore
+from ai_memory.core.store import SecureStore, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -154,9 +154,11 @@ def _install_dynamic_instructions() -> None:
         srv.__class__ = type("DynamicInstructionsServer", (srv.__class__,), {
             "instructions": property(lambda self: _build_instructions(),
                                      lambda self, value: None)})
-        return
-    except TypeError:  # a future SDK that forbids the class swap: keep the old route
+    except TypeError:  # a future SDK that forbids the class swap
         pass
+    # The wrapper stays as well. If a later SDK stops reading the attribute in one of
+    # the two places, the other still works; the price is building the text twice on
+    # an `initialize`, once per connection.
     original = srv.create_initialization_options
 
     def with_index(*args, **kwargs):
@@ -271,7 +273,7 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
 
 @mcp.tool()
 def memory_write(content: str, description: str, namespace: str | None = None,
-                 name: str | None = None, type: str = "note",
+                 name: str | None = None, type: str | None = None,
                  tags: list[str] | None = None,
                  new_tags: list[str] | None = None, note: str | None = None,
                  due: str | None = None, about: list[str] | None = None) -> dict:
@@ -303,17 +305,25 @@ def memory_write(content: str, description: str, namespace: str | None = None,
     been dealt with, memory_update(..., done=true)."""
     ns = namespace or _agent() or "shared"
     _enforce(ns, "w")
-    if (due is not None or about is not None) and type == "note":
-        type = reminders.TYPE
+    asked = due is not None or about is not None
+    # the store derives a missing name from the description; do the same to find what
+    # this write is about to replace
+    existing = STORE.peek(ns, name or slugify(description)[:60], agent=_viewer())
+    was_reminder = bool(existing) and existing.get("type") == reminders.TYPE
+    if type is None:
+        # `type` left out means "note" for a new record -- but rewriting the text of a
+        # reminder must not quietly turn it into a note that never comes up again
+        type = reminders.TYPE if (asked or was_reminder) else "note"
     reminder = None
-    if type == reminders.TYPE or due is not None or about is not None:
-        existing = None
-        if name:
-            try:
-                existing = STORE.read(ns, name, agent=_viewer())
-            except FileNotFoundError:
-                existing = None
-        reminder = _reminder_fields(existing, type, ns, due, about, None)
+    if type == reminders.TYPE or asked:
+        if existing and not was_reminder and type == reminders.TYPE:
+            raise ValueError(
+                f"{ns}/{existing['name']} already exists and is a {existing.get('type')}, "
+                f"not a reminder. Give the reminder its own name (and point at that "
+                f"record with `about`).")
+        # restating due/about starts a fresh reminder: a name reused after the old one
+        # was finished must not inherit "done"
+        reminder = _reminder_fields(None if asked else existing, type, ns, due, about, None)
     out = STORE.write(content=content, description=description, agent=_agent(),
                       namespace=namespace, name=name, type=type, tags=tags,
                       new_tags=new_tags, note=note, reminder=reminder)
@@ -350,7 +360,16 @@ def memory_update(namespace: str, name: str, content: str | None = None,
     reminder = None
     if (due is not None or about is not None or done is not None
             or type == reminders.TYPE):
-        current = STORE.read(namespace, name, agent=_viewer())
+        current = STORE.peek(namespace, name, agent=_viewer())
+        if current is None:
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+        if type == reminders.TYPE and current.get("type") != reminders.TYPE:
+            # a finished reminder is purged with its history after the retention
+            # period; a knowledge record must never be able to end up on that path
+            raise ValueError(
+                f"{namespace}/{name} is a {current.get('type')}; an existing record "
+                f"cannot be turned into a reminder. Create a reminder with its own name "
+                f"and `about=[\"{namespace}/{name}\"]`.")
         reminder = _reminder_fields(current, type or current.get("type"), namespace,
                                     due, about, done)
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
@@ -594,8 +613,10 @@ def memory_audit(limit: int | None = None, since: str | None = None,
     local date) and record, with the number of saves, who, the notes in order and
     everything that changed. Use it with `since`.
 
-    `limit` counts saves: 50 by default, 500 when grouped. The timeline is made of
-    writes; a session that saved nothing is not in it."""
+    `limit` counts saves: 50 by default, 500 when grouped (also the most). When it cut
+    a grouped period short, the oldest day carries `partial: true`: narrow `since` or
+    filter by `namespace`. The timeline is made of writes; a session that saved nothing
+    is not in it."""
     return timeline.audit(STORE, limit=limit, since=since, agent=agent,
                           namespace=namespace, viewer=_viewer(), group=group,
                           readable=_can_read if MODE_HTTP else None)

@@ -104,6 +104,11 @@ class SecureStore:
         c.execute("CREATE TABLE IF NOT EXISTS history ("
                   "id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, namespace TEXT,"
                   " name_idx TEXT, action TEXT, agent TEXT, nonce BLOB, ct BLOB)")
+        # The timeline looks up "the version before this one" for every row it shows.
+        # Without this index each lookup walked the table backwards from the row; at
+        # 15,000 history rows a week's view took over a second on a desktop.
+        c.execute("CREATE INDEX IF NOT EXISTS history_record"
+                  " ON history (namespace, name_idx, id)")
         # Settings the user changes in the admin web (currently the scheduled export).
         # ENCRYPTED like everything else: a backup destination can name an internal
         # share, and this file is deliberately allowed to sit on a NAS and offsite.
@@ -428,6 +433,16 @@ class SecureStore:
             self._note_read(namespace, name, agent)
             return {**self._summary(_safe(namespace), p),
                     "created": p.get("created", ""), "content": p["content"]}
+
+    def peek(self, namespace: str, name: str, *, agent: str | None = None) -> dict | None:
+        """A record's summary, or None when it does not exist or is hidden from `agent`.
+        Unlike read() it is not counted as a read: the server uses it to look before a
+        write, and that must not make a record nobody consults look alive."""
+        with self._lock:
+            p = self._get_payload(namespace, name)
+            if p is None or not self.can_record(agent, p):
+                return None
+            return self._summary(_safe(namespace), p)
 
     def _note_read(self, namespace: str, name: str, agent: str | None) -> None:
         """Count a full read of the record. Caller holds the lock.
@@ -763,7 +778,8 @@ class SecureStore:
 
     def audit(self, *, limit: int = 50, since: str | None = None,
               agent: str | None = None, namespace: str | None = None,
-              viewer: str | None = None, detail: bool = False) -> list[dict]:
+              viewer: str | None = None, detail: bool = False,
+              namespaces: list[str] | None = None) -> list[dict]:
         """Across all records: who did what, when and where. Newest first.
 
         `history()` only covers one specific record — this is a view over the whole
@@ -788,6 +804,14 @@ class SecureStore:
             sql += " AND agent = ?"; params.append(agent)
         if namespace:
             sql += " AND namespace = ?"; params.append(_safe(namespace))
+        if namespaces is not None:
+            # the caller's readable namespaces, applied BEFORE the limit: filtering
+            # afterwards let a busy namespace the caller cannot read use up the whole
+            # limit and return nothing, although readable rows existed further back
+            if not namespaces:
+                return []
+            sql += f" AND namespace IN ({','.join('?' * len(namespaces))})"
+            params.extend(namespaces)
         sql += " ORDER BY id DESC LIMIT ?"
         params.append(max(1, min(limit, 500)))
         with self._lock:
@@ -821,36 +845,82 @@ class SecureStore:
         return out
 
     def _previous_version(self, ns: str, idx: str, before_id: int) -> dict | None:
-        """The newest version of a record older than history row `before_id` that still
-        has content (attach/detach/delete rows carry none)."""
+        """The version of a record that history row `before_id` replaced, or None when
+        that row started a new life: nothing before it, or the record had been deleted
+        (a name used again is a new record, not an edit of the old one)."""
         with self._lock:
             rows = self.db.execute(
-                "SELECT nonce, ct FROM history WHERE namespace=? AND name_idx=? AND id<?"
-                " AND action IN ('write','update','revert') ORDER BY id DESC LIMIT 1",
+                "SELECT action, nonce, ct FROM history WHERE namespace=? AND name_idx=?"
+                " AND id<? AND action IN ('write','update','revert','delete','purge')"
+                " ORDER BY id DESC LIMIT 1",
                 (ns, idx, before_id)).fetchall()
-        for nonce, ct in rows:
+        for action, nonce, ct in rows:
+            if action in ("delete", "purge"):
+                return None
             try:
                 return self.cipher.decrypt(nonce, ct)
             except Exception:
                 return None
         return None
 
-    def purge(self, namespace: str, name: str, *, agent: str = "system") -> dict:
-        """Remove a record AND every version of it from history.
+    def history_namespaces(self) -> list[str]:
+        """Every namespace that has history (the column is plaintext)."""
+        with self._lock:
+            return [r[0] for r in self.db.execute(
+                "SELECT DISTINCT namespace FROM history").fetchall()]
+
+    def purge(self, namespace: str, name: str, *, agent: str = "system",
+              only_type: str | None = None, check=None) -> dict:
+        """Remove a record AND its versions from history.
 
         delete() keeps the history on purpose, so a deleted record can be restored.
         This is for the one case where keeping it is the problem: a retention period
         (done reminders, features/reminders.py). One `purge` row with the name alone is
         left behind, so the timeline shows that something was here and when it went.
+
+        It is the only operation in the store that destroys history, so it is fenced:
+
+        * `only_type`: the record must be of this type NOW, checked under the lock, and
+          only the versions of its current life as that type are removed. A name is
+          sometimes reused: the history of an earlier record that was deleted under
+          this name, or of what the record was before it became this type, stays,
+          as delete() promised it would.
+        * `check(payload)`: a last look at the record under the same lock (for the
+          retention pass: still done, still past its date). False = nothing happens.
         """
         with self._lock:
             idx = self._idx(namespace, name)
             ns = _safe(namespace)
+            p = self._get_payload(namespace, name)
+            if only_type is not None and (p is None or p.get("type") != only_type):
+                return {"purged": None, "reason": f"not a {only_type}"}
+            if check is not None and (p is None or not check(p)):
+                return {"purged": None, "reason": "no longer eligible"}
+            floor = 0  # history rows with a higher id belong to the life being removed
+            if only_type is not None:
+                rows = self.db.execute(
+                    "SELECT id, action, nonce, ct FROM history"
+                    " WHERE namespace=? AND name_idx=? ORDER BY id DESC",
+                    (ns, idx)).fetchall()
+                for hid, action, nonce, ct in rows:
+                    if action in ("delete", "purge"):
+                        floor = hid
+                        break
+                    if action in ("write", "update", "revert"):
+                        try:
+                            was = self.cipher.decrypt(nonce, ct).get("type", "note")
+                        except Exception:
+                            was = None
+                        if was != only_type:
+                            floor = hid
+                            break
             cur = self.db.execute("DELETE FROM memories WHERE namespace=? AND name_idx=?",
                                   (ns, idx))
-            for table in ("vectors", "attachments", "reads", "history"):
+            for table in ("vectors", "attachments", "reads"):
                 self.db.execute(f"DELETE FROM {table} WHERE namespace=? AND name_idx=?",
                                 (ns, idx))
+            self.db.execute("DELETE FROM history WHERE namespace=? AND name_idx=? AND id>?",
+                            (ns, idx, floor))
             self._log("purge", agent, namespace, name, None)
             self.db.commit()
             return {"purged": f"{ns}/{_safe(name)}", "existed": cur.rowcount > 0}

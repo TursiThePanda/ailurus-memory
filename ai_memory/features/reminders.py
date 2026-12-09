@@ -45,6 +45,7 @@ MAX_DUE = 5            # lines in the connection block
 MAX_BLOCK_CHARS = 580
 CLIENT_INSTRUCTIONS_LIMIT = 4096
 MAX_HINTS = 3          # `reminders` riding on one record
+MAX_HINT_CHARS = 300   # of each one's description
 OVERDUE_DAYS = 30
 PURGE_EVERY_SECONDS = 6 * 3600
 
@@ -96,14 +97,26 @@ def parse_due(value: str) -> str:
     text = str(value).strip()
     try:
         if len(text) <= 10:
-            return date.fromisoformat(text).isoformat()
+            day = date.fromisoformat(text).isoformat()
+            _sane_year(day)
+            return day
         when = datetime.fromisoformat(text)
-    except ValueError:
+    except ValueError as e:
+        if "year between" in str(e):
+            raise
         raise ValueError(f"due must be an ISO date (2026-12-15) or date-time "
                          f"(2026-12-15T09:00), not {value!r}") from None
+    _sane_year(when.date().isoformat())
     if when.tzinfo is None:
         when = when.astimezone()
     return when.isoformat(timespec="minutes")
+
+
+def _sane_year(text: str) -> None:
+    # year 1 or 9999 parses, but cannot be moved between time zones and would never
+    # become due (or always be): a typo that fails silently, so it is refused instead
+    if not 2000 <= int(text[:4]) <= 2200:
+        raise ValueError(f"due must be a year between 2000 and 2200, not {text[:4]}")
 
 
 def due_moment(due: str) -> datetime:
@@ -111,7 +124,18 @@ def due_moment(due: str) -> datetime:
     local time."""
     if len(due) <= 10:
         return datetime.combine(date.fromisoformat(due), datetime.min.time()).astimezone()
-    return datetime.fromisoformat(due)
+    when = datetime.fromisoformat(due)
+    # parse_due always stores an offset; a value without one came in some other way (a
+    # hand-edited restore) and must still be comparable instead of raising
+    return when if when.tzinfo else when.astimezone()
+
+
+def _moment_or_far(rec: dict) -> datetime:
+    """Sort key: when it is due; reminders without a (readable) date go last."""
+    try:
+        return due_moment(_r(rec)["due"])
+    except Exception:
+        return datetime.max.replace(tzinfo=timezone.utc)
 
 
 def parse_about(value, namespace: str) -> list[str]:
@@ -136,9 +160,14 @@ def build(existing: dict | None, *, namespace: str, agent: str, due=None, about=
           done: bool | None = None) -> dict:
     """The `reminder` dict to store, from what is there and what the caller changed.
 
-    `due=""` and `about=[]` clear the field; None leaves it alone.
+    `due=""` and `about=[]` clear the field; None leaves it alone. Giving a finished
+    reminder a new date or subject reopens it: that is what "move it" means, and
+    leaving it done would make a reminder that looks set and never comes up.
     """
     r = dict(existing or {"status": "open"})
+    restated = bool(str(due or "").strip()) or bool(about)
+    if restated and done is None and r.get("status") == "done":
+        done = False
     if due is not None:
         r["due"] = parse_due(due) if str(due).strip() else None
     if about is not None:
@@ -170,13 +199,13 @@ def _is_due(rec: dict, now: datetime) -> bool:
     due = _r(rec).get("due")
     try:
         return bool(due) and due_moment(due) <= now
-    except ValueError:
+    except Exception:  # one unreadable date must not cost everyone the whole block
         return False
 
 
 def _all(store, agent, readable) -> list[dict]:
     readable = readable or (lambda ns: True)
-    token = store.change_token()
+    token = f"{id(store)}:{store.change_token()}"  # a restore swaps the store itself
     hit = _cache.get(agent)
     if hit is None or hit[0] != token:
         hit = _cache[agent] = (token, store.list(type=TYPE, agent=agent))
@@ -192,7 +221,7 @@ def due(store, agent: str | None = None, readable=None, now: datetime | None = N
     """
     now = now or _now()
     found = [m for m in _all(store, agent, readable) if is_open(m) and _is_due(m, now)]
-    found.sort(key=lambda m: due_moment(_r(m)["due"]), reverse=True)
+    found.sort(key=_moment_or_far, reverse=True)
     return found
 
 
@@ -248,11 +277,13 @@ def for_record(store, namespace: str, name: str, agent: str | None = None,
     now = now or _now()
     hits = [m for m in _all(store, agent, readable)
             if is_open(m) and me in (_r(m).get("about") or [])]
-    hits.sort(key=lambda m: _r(m).get("due") or "9999")
+    hits.sort(key=_moment_or_far)
     out = []
     for m in hits[:MAX_HINTS]:
-        item = {"namespace": m["namespace"], "name": m["name"],
-                "description": m.get("description", "")}
+        text = m.get("description", "")
+        if len(text) > MAX_HINT_CHARS:  # it rides on every read of the subject
+            text = text[:MAX_HINT_CHARS - 3].rstrip() + "..."
+        item = {"namespace": m["namespace"], "name": m["name"], "description": text}
         if _r(m).get("due"):
             item["due"] = _r(m)["due"]
             item["is_due"] = _is_due(m, now)
@@ -272,14 +303,22 @@ def purge_expired(store, now: datetime | None = None) -> list[str]:
         r = _r(m)
         if r.get("status") != "done" or not r.get("done_at"):
             continue
-        try:
-            if datetime.fromisoformat(r["done_at"]) > cutoff:
-                continue
-        except ValueError:
+        if not _expired(r, cutoff):
             continue
-        store.purge(m["namespace"], m["name"], agent="retention")
-        gone.append(f"{m['namespace']}/{m['name']}")
+        # looked at again inside purge(), under the store's lock: between this list
+        # and that call an agent may have reopened the reminder
+        res = store.purge(m["namespace"], m["name"], agent="retention", only_type=TYPE,
+                          check=lambda p: _expired(p.get("reminder") or {}, cutoff))
+        if res.get("purged"):
+            gone.append(res["purged"])
     return gone
+
+
+def _expired(r: dict, cutoff: datetime) -> bool:
+    try:
+        return r.get("status") == "done" and datetime.fromisoformat(r["done_at"]) <= cutoff
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def purge_if_due(store) -> None:
@@ -299,7 +338,7 @@ def overview(store, now: datetime | None = None) -> dict:
     now = now or _now()
     items = store.list(type=TYPE)
     opened = [m for m in items if is_open(m)]
-    opened.sort(key=lambda m: _r(m).get("due") or "9999")
+    opened.sort(key=_moment_or_far)
     done = sorted((m for m in items if not is_open(m)),
                   key=lambda m: _r(m).get("done_at", ""), reverse=True)
     return {"open": opened, "done": done,

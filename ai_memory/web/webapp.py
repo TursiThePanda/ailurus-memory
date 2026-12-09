@@ -1556,7 +1556,7 @@ async def reminders_act(request: Request):
             # reminder, whatever namespace and name a request names
             if STORE.read(ns, name).get("type") != reminders.TYPE:
                 raise ValueError(f"{ns}/{name} is not a reminder")
-            STORE.purge(ns, name, agent="owner")
+            STORE.purge(ns, name, agent="owner", only_type=reminders.TYPE)
     except (FileNotFoundError, ValueError) as e:
         return _err(str(e), "/reminders")
     return RedirectResponse("/reminders", 303)
