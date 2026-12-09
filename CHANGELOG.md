@@ -4,7 +4,7 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
-## [Unreleased]
+## [1.7.0] — 2026-12-09
 
 ### Added
 - **The timeline: `memory_audit` says what changed and why.** Each row now carries
