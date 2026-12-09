@@ -498,6 +498,17 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         r = c.post("/settings/reminders", follow_redirects=False,
                    data={"csrf": csrf_of(page), "enabled": "1", "retention_days": "90"})
         assert r.status_code == 303 and rem.config(s) == {"enabled": True, "retention_days": 90}
+        from ai_memory.features import clock as clk
+        page = c.get("/settings").text
+        assert "Time zone" in page and "The server thinks it is" in page
+        r = c.post("/settings/reminders", follow_redirects=False,
+                   data={"csrf": csrf_of(page), "enabled": "1", "retention_days": "90",
+                         "timezone": "Europe/Prague"})
+        assert r.status_code == 303 and clk.config(s)["timezone"] == "Europe/Prague"
+        r = c.post("/settings/reminders",
+                   data={"csrf": csrf_of(c.get("/settings").text), "enabled": "1",
+                         "retention_days": "90", "timezone": "Nowhere/Land"})
+        assert "unknown time zone" in r.text and clk.config(s)["timezone"] == "Europe/Prague"
         r = c.post("/settings/reminders",
                    data={"csrf": csrf_of(c.get("/settings").text), "retention_days": "-5"})
         assert "retention must be" in r.text and rem.config(s)["retention_days"] == 90

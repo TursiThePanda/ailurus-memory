@@ -19,6 +19,7 @@ from contextvars import ContextVar
 
 from mcp.server.mcpserver import MCPServer
 
+from ai_memory.features import clock
 from ai_memory.features import export
 from ai_memory.features import instructions as ai_instructions
 from ai_memory.features import lint
@@ -206,6 +207,18 @@ def _with_upkeep(out: dict, namespace: str, name: str) -> dict:
         nudges = []
     if nudges:
         out["reminders"] = nudges
+    return _with_due(out)
+
+
+def _with_due(out: dict) -> dict:
+    """Hand over due reminders on a tool response (reminders.deliver): the route that
+    does not depend on the client showing the connection instructions. Never raises."""
+    try:
+        handed = reminders.deliver(STORE, _viewer(), _can_read)
+    except Exception:
+        handed = None
+    if handed:
+        out["reminders_due"] = handed
     return out
 
 
@@ -224,7 +237,8 @@ def _reminder_fields(existing: dict | None, type_: str | None, namespace: str,
         raise ValueError("reminders are turned off in this memory (the owner turns them "
                          "on in the admin web, Settings)")
     return reminders.build((existing or {}).get("reminder"), namespace=namespace,
-                           agent=_agent(), due=due, about=about, done=done)
+                           agent=_agent(), due=due, about=about, done=done,
+                           tz=clock.zone(STORE))
 
 
 def _enforce(namespace: str, need: str) -> None:
@@ -298,11 +312,14 @@ def memory_write(content: str, description: str, namespace: str | None = None,
 
     A REMINDER is a record the memory brings up later by itself. Pass `due` (ISO date,
     e.g. "2026-12-15") and/or `about` (records it concerns, e.g. ["shared/project-x"]);
-    the type becomes 'reminder'. `description` is what will be shown, so write it as
-    the thing to say. A due one arrives at the top of every agent's instructions on
-    connect; one with `about` comes back in `reminders` when that record is read or
-    written. Create one whenever something should come up again later; when it has
-    been dealt with, memory_update(..., done=true)."""
+    the type becomes 'reminder'. `due` may also be "today", "tomorrow", "+3d", "+2w",
+    counted from the SERVER's date; the reply's `reminder_status` says what the server
+    made of it. `description` is what will be shown, so write it as the thing to say.
+    A due one arrives at the top of every agent's instructions on connect and as
+    `reminders_due` on tool responses; one with `about` comes back in `reminders` when
+    that record is read or written. It is not an alarm: it comes up the next time an
+    agent uses the memory. Create one whenever something should come up again later;
+    when it has been dealt with, memory_update(..., done=true)."""
     ns = namespace or _agent() or "shared"
     _enforce(ns, "w")
     asked = due is not None or about is not None
@@ -330,6 +347,7 @@ def memory_write(content: str, description: str, namespace: str | None = None,
     hits = _reindex(out["namespace"], out["name"], description, content)
     if reminder is not None:
         hits = []  # a reminder resembles the record it is about; that is not a duplicate
+        out["reminder_status"] = reminders.write_status(STORE, reminder)
     if hits:
         out["similar"] = hits
         out["warning"] = (
@@ -355,7 +373,7 @@ def memory_update(namespace: str, name: str, content: str | None = None,
     it. Give it on every update.
 
     For a reminder: `done=true` once it has been dealt with (it stops being delivered
-    and stays findable), or a new `due` / `about` to move it."""
+    and stays findable), or a new `due` ("+1d" postpones it) / `about` to move it."""
     _enforce(namespace, "w")
     reminder = None
     if (due is not None or about is not None or done is not None
@@ -380,6 +398,8 @@ def memory_update(namespace: str, name: str, content: str | None = None,
     # nag about the very thing we asked for.
     full = STORE.read(namespace, name, agent=_viewer())
     _reindex(out["namespace"], out["name"], full["description"], full["content"])
+    if reminder is not None:
+        out["reminder_status"] = reminders.write_status(STORE, reminder)
     return _with_upkeep(out, out["namespace"], out["name"])
 
 
@@ -718,7 +738,7 @@ def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25)
         return hits
     if MODE_HTTP:
         hits = [h for h in hits if STORE.can(_agent(), h["namespace"], "r")]
-    return {"hits": hits}
+    return _with_due({"hits": hits})
 
 
 @mcp.tool()

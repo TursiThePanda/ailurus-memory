@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from ai_memory.features import clock
 from ai_memory.features import sections
 
 # What a row may hold after shaping. Anything else the store attached for the
@@ -83,20 +84,21 @@ def describe(row: dict) -> dict:
     return out
 
 
-def _local_day(ts: str) -> str:
-    """The server's local calendar day of a stored (UTC) timestamp. A session that runs
-    past midnight UTC but not past midnight at home should still read as one day."""
+def _local_day(ts: str, tz=None) -> str:
+    """The calendar day of a stored (UTC) timestamp in the memory's zone (clock.py). A
+    session that runs past midnight UTC but not past midnight at home should still
+    read as one day."""
     try:
-        return datetime.fromisoformat(ts).astimezone().date().isoformat()
+        return clock.localize(datetime.fromisoformat(ts), tz).date().isoformat()
     except ValueError:
         return ts[:10]
 
 
-def by_day(rows: list[dict]) -> list[dict]:
+def by_day(rows: list[dict], tz=None) -> list[dict]:
     """Fold described rows (newest first) into one entry per day and record."""
     days: dict[str, dict[tuple[str, str], dict]] = {}
     for r in rows:
-        day = days.setdefault(_local_day(r["ts"]), {})
+        day = days.setdefault(_local_day(r["ts"], tz), {})
         key = (r["namespace"], r["name"])
         e = day.get(key)
         if e is None:
@@ -146,7 +148,7 @@ def audit(store, *, limit: int | None = None, since: str | None = None,
     rows = [describe(r) for r in rows]
     if group != "day":
         return rows
-    days = by_day(rows)
+    days = by_day(rows, clock.zone(store))
     if capped and days:
         # the limit cut the period short somewhere inside the oldest day shown: say so
         # rather than present half a day (and nothing before it) as the whole story

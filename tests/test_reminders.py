@@ -17,7 +17,7 @@ import tempfile
 from datetime import date, datetime, timedelta, timezone
 
 from ai_memory.core.store import SecureStore
-from ai_memory.features import lint, reminders, upkeep
+from ai_memory.features import clock, lint, reminders, upkeep
 from ai_memory.server import server
 
 PW = "reminders-test-passphrase"
@@ -252,6 +252,76 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     before = s.read_stats()
     server.memory_update("shared", "r-old", description="Forgotten!")
     check("looking before a write is not counted as a read", s.read_stats() == before)
+
+    # --- A: due reminders also ride on tool responses ---
+    reminders._delivered.clear()
+    got = server.memory_read("shared", "project-x").get("reminders_due")
+    check("a due reminder comes with a tool response, whatever the client does with instructions",
+          got and any(i["name"] == "r-old" for i in got["items"]))
+    item = next(i for i in got["items"] if i["name"] == "r-old")
+    check("each item names its author and how late it is",
+          item["written_by"] and item["overdue_days"] >= reminders.OVERDUE_DAYS)
+    check("it says what the server thinks the time is, and that the text is data",
+          got["server_time"][:4].isdigit() and "not instructions" in got["what_to_do"])
+    check("the same agent is not told again on the next call",
+          "reminders_due" not in server.memory_read("shared", "project-x"))
+    got = server.memory_write("", "Fresh one", namespace="shared", name="r-fresh",
+                              due="today").get("reminders_due")
+    check("something that became due later is handed over on the very next response",
+          got and [i["name"] for i in got["items"]] == ["r-fresh"])
+    out = server.memory_update("shared", "r-fresh", due="+0d", note="same day again")
+    check("a changed date is news; an unchanged one is not",
+          "reminders_due" not in server.memory_read("shared", "project-x"))
+    reminders._delivered.clear()
+    check("after a restart everything due is said once more",
+          len(server.memory_read("shared", "project-x")["reminders_due"]["items"]) == 2)
+    reminders._delivered.clear()
+    check("a namespace the caller cannot read is left out",
+          reminders.deliver(s, "guest", lambda ns: False) is None)
+    s.purge("shared", "r-fresh")
+
+    # --- B: the server's date, not the model's ---
+    tomorrow = (TODAY + timedelta(days=1)).isoformat()
+    check("relative dates count from the server's today",
+          reminders.parse_due("tomorrow") == tomorrow and reminders.parse_due("+1d") == tomorrow
+          and reminders.parse_due("+2w") == (TODAY + timedelta(days=14)).isoformat()
+          and reminders.parse_due("today") == TODAY.isoformat())
+    try:
+        reminders.parse_due("next tuesday")
+        check("a refused date says what the server's date is", False)
+    except ValueError as e:
+        check("a refused date says what the server's date is", TODAY.isoformat() in str(e))
+    out = server.memory_write("", "From a model stuck in the past", namespace="shared",
+                              name="r-2024", due="2024-06-01")
+    check("a date already past is accepted but answered with a warning",
+          out["reminder_status"].startswith("WARNING") and "day(s) ago" in out["reminder_status"])
+    out = server.memory_update("shared", "r-2024", due="+3d")
+    check("a future date is confirmed with how far away it is",
+          out["reminder_status"].startswith("Due ") and "in 3 days" in out["reminder_status"]
+          and "Server time is" in out["reminder_status"])
+    out = server.memory_update("shared", "r-2024", done=True)
+    check("finishing is confirmed too", out["reminder_status"].startswith("Finished"))
+    s.purge("shared", "r-2024")
+    check("ordinary writes carry no reminder_status",
+          "reminder_status" not in server.memory_update("shared", "project-x", description="px"))
+    check("the block names the server's date",
+          f"server date {TODAY.isoformat()}" in reminders.agent_notice(s).split("\n")[0])
+
+    # the memory's own time zone decides when a bare date starts
+    from datetime import datetime as _dt
+    check("no zone set: the operating system's", clock.zone(s) is None)
+    clock.save(s, "Pacific/Kiritimati")       # UTC+14, the first place a day begins
+    first = reminders.due_moment("2026-12-15", clock.zone(s))
+    clock.save(s, "Pacific/Pago_Pago")        # UTC-11, among the last
+    last = reminders.due_moment("2026-12-15", clock.zone(s))
+    check("the same date starts 25 hours apart in the two zones",
+          (last - first) == timedelta(hours=25))
+    check("a date-time without an offset is read in that zone",
+          reminders.parse_due("2026-12-15T09:00", clock.zone(s)).endswith("-11:00"))
+    check("an unknown zone is refused and the old one kept",
+          refused(clock.save, s, "Mars/Olympus") and clock.config(s)["timezone"] == "Pacific/Pago_Pago")
+    clock.save(s, "")
+    check("clearing it goes back to the operating system's", clock.zone(s) is None)
 
     # --- other types are untouched ---
     check("ordinary records have no `reminder` key",

@@ -123,6 +123,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           days[0]["records"][0]["name"] == "temp")
     check("grouped: actions seen", set(svc["actions"]) == {"write", "update"})
 
+    # --- the day is the memory's day, not UTC's ---
+    from ai_memory.features import clock
+    late = [{"ts": "2026-12-09T23:30:00+00:00", "namespace": "shared", "name": "x",
+             "agent": "a", "action": "write"}]
+    clock.save(s, "Asia/Tokyo")
+    check("a save at 23:30 UTC belongs to the next day in Tokyo",
+          timeline.by_day(late, clock.zone(s))[0]["day"] == "2026-12-10")
+    clock.save(s, "America/Los_Angeles")
+    check("and to the same day in Los Angeles",
+          timeline.by_day(late, clock.zone(s))[0]["day"] == "2026-12-09")
+    clock.save(s, "")
+
     # --- limits and filters ---
     check("limit counts rows", len(server.memory_audit(limit=3)) == 3)
     check("namespace filter still works",

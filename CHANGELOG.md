@@ -33,6 +33,18 @@ private repository; their entries are summaries of its history.
   - A finished reminder stays findable (`memory_list(type="reminder")`, search) and is
     removed for good, history included, after a retention period (180 days by default,
     0 keeps them for ever). The timeline keeps one `purge` row.
+  - Due reminders also ride on tool responses, as `reminders_due` on `memory_read`,
+    `memory_write`, `memory_update`, `memory_edit` and `memory_semantic_search`: each
+    one at most once every 6 hours per agent, and again when its date changes. This is
+    the route for clients that do not show server instructions to the model, and for
+    what becomes due while a connection stays open. Each item names who wrote it.
+  - `due` also takes `today`, `tomorrow`, `+3d`, `+2w`, counted from the server's date.
+    The reply to a write carries `reminder_status`: what the server made of the date,
+    its own current time, and a warning when the date is already past.
+  - **Time zone setting** (*Settings* → *Reminders*): decides when a bare date becomes
+    due and how the timeline splits days. Empty keeps the operating system's zone,
+    which is UTC in the Docker image. New dependency: `tzdata`.
+  - A reminder is not an alarm: it comes up the next time an agent uses the memory.
   - A new page `/reminders` in the admin web lists open and archived reminders.
   - `memory_lint` reports a reminder that can never be delivered (`reminder-invalid`,
     `reminder-orphan`) and one overdue for 30 days (`reminder-overdue`); a due line

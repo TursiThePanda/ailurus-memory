@@ -421,6 +421,24 @@ delete one by hand.
 A reminder left open for 30 days past its date says so in its line and asks the agent
 to check with you whether to drop it; `memory_lint` lists it too.
 
+A reminder is **not an alarm**. Nothing happens on the date by itself: the reminder
+comes up the next time an agent connects to or uses the memory. It reaches the agent
+two ways, so it does not depend on how a particular client treats server instructions:
+in the block at the top of the instructions on connect, and as `reminders_due` on the
+next tool response (`memory_read`, the write tools, `memory_semantic_search`), each
+reminder at most once every 6 hours per agent. No calendar and no clock are needed on
+the client; the server decides what is due.
+
+Because a model may be wrong about today's date, `due` also takes `today`, `tomorrow`,
+`+3d` and `+2w`, counted from the server's date, and every write of a reminder answers
+with `reminder_status`: the server's current time, how far away the date is, and a
+warning if it is already past.
+
+**Time zone.** A bare date becomes due at the start of that day in the memory's time
+zone, set under *Settings* → *Reminders* (an IANA name such as `Europe/Prague`). Left
+empty, it is the zone of the machine the server runs on, which in the Docker image is
+UTC: set it there. The same zone decides how the timeline splits days.
+
 Leave reminders off in a memory whose content may be read aloud.
 
 ## Attachments

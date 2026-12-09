@@ -41,6 +41,10 @@ HIDDEN = [
     'ai_memory.core.paths', 'ai_memory.desktop.wizard', 'ai_memory.manage',
     'ai_memory.features.backup', 'ai_memory.features.embed', 'ai_memory.features.semantic',
     'ai_memory.features.export', 'ai_memory.core.keystore', 'ai_memory.server.netconf',
+    # 1.7.0: the timeline, reminders and the memory's own time zone. `tzdata` is the
+    # IANA database zoneinfo loads by name at runtime; nothing imports it statically.
+    'ai_memory.features.timeline', 'ai_memory.features.reminders',
+    'ai_memory.features.clock', 'tzdata',
     # keyring picks its backend at runtime, so static analysis finds none of them
     'keyring.backends.Windows', 'keyring.backends.SecretService',
     'keyring.backends.macOS', 'keyring.backends.chainer', 'keyring.backends.fail',

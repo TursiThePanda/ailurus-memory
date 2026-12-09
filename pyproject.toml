@@ -17,6 +17,7 @@ dependencies = [
     "cryptography>=42",
     "itsdangerous>=2.0",
     "platformdirs>=4",
+    "tzdata>=2024.1",
     "keyring>=25",
 ]
 

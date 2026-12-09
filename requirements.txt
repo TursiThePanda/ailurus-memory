@@ -15,6 +15,11 @@ itsdangerous>=2.0
 # paths that used to be hardcoded, so it does not move an existing install (see paths.py)
 platformdirs>=4
 
+# The IANA time zone database, for the memory's own time zone setting (clock.py).
+# Linux and macOS have one in the system; Windows and slim containers do not, and
+# without it `zoneinfo` cannot resolve "Europe/Prague". Pure data, no code.
+tzdata>=2024.1
+
 # Optional "remember the master passphrase" -- goes into the OS credential store
 # (Windows Credential Manager / Secret Service / Keychain), NEVER a file we write.
 # Pure Python on every platform (SecretStorage + jeepney on Linux), so it bundles.

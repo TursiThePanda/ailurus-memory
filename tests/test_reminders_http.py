@@ -74,6 +74,9 @@ async def run(key_wide: str, key_narrow: str) -> bool:
             "name": "r-cert", "due": YESTERDAY, "note": "the user asked"}))
         check("an agent creates a reminder with the ordinary write",
               made["type"] == "reminder" and made["reminder"]["due"] == YESTERDAY)
+        check("the reply says what the server made of the date, and hands it over",
+              made["reminder_status"].startswith("WARNING")
+              and made["reminders_due"]["items"][0]["name"] == "r-cert")
         payload(await s.call_tool("memory_write", {
             "content": "", "description": "Private chore", "namespace": "wide-ns",
             "name": "r-private", "due": YESTERDAY}))

@@ -31,6 +31,10 @@ CS = {
     'Finished reminders are kept for ever.': 'Vyřízené připomínky se drží napořád.',
     'Archive': 'Archiv',
     'why': 'proč',
+    'Time zone': 'Časové pásmo',
+    'Decides when a date becomes due and how the timeline splits days. Empty uses the time zone of the machine this runs on, which is UTC in Docker.': 'Určuje, kdy termín nastane a jak časová osa dělí dny. Prázdné znamená pásmo stroje, na kterém to běží, což je v Dockeru UTC.',
+    'The server thinks it is': 'Server si myslí, že je',
+    'A reminder is not an alarm: it comes up the next time an agent uses the memory.': 'Připomínka není budík: ozve se, až agent příště použije paměť.',
     # memory upkeep (1.6.1)
     'Off by default. With it on, the AI agents keep the memory in order as they work: a record they read comes with the problems found in it. Safe ones (broken links, missing tags or descriptions, missing headings) they fix on their own; questions only you can answer they raise only when you bring the subject up yourself.': 'Ve výchozím stavu vypnuto. Když to zapneš, AI agenti při práci udržují paměť v pořádku: záznam, který čtou, přijde i s problémy, které v něm server našel. Bezpečné (rozbité odkazy, chybějící tagy nebo popis, chybějící nadpisy) opraví sami; otázky, na které umíš odpovědět jen ty, položí jen tehdy, když to téma otevřeš sám.',
     'What the agents see and did': 'Co agenti vidí a co udělali',

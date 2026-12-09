@@ -43,6 +43,7 @@ from ai_memory.features import export
 from ai_memory.features import restore
 from ai_memory.features import instructions as ai_instructions
 from ai_memory.core import keystore
+from ai_memory.features import clock
 from ai_memory.features import lint
 from ai_memory.features import reminders
 from ai_memory.features.sections import FULL_READ_LIMIT
@@ -1458,6 +1459,13 @@ def _reminders_section(request: Request) -> str:
         f"<span class=muted>{esc(t('After that a finished reminder is removed for good, '
                                    'its history included. 0 keeps them for ever.'))}"
         f"</span></p>"
+        f"<p>{esc(t('Time zone'))} "
+        f"<input name=timezone size=28 value='{esc(clock.config(STORE)['timezone'])}'"
+        f" placeholder='Europe/Prague'><br>"
+        f"<span class=muted>{esc(t('Decides when a date becomes due and how the timeline '
+                                   'splits days. Empty uses the time zone of the machine '
+                                   'this runs on, which is UTC in Docker.'))} "
+        f"{esc(t('The server thinks it is'))} {esc(clock.label(clock.now(STORE)))}.</span></p>"
         f"<button type=submit>{esc(t('Save'))}</button></form>")
 
 
@@ -1468,6 +1476,7 @@ async def save_reminders(request: Request):
     if not await check_csrf(request, form):
         return _err(t("CSRF token mismatch."), "/settings")
     try:
+        clock.save(STORE, str(form.get("timezone", "")))
         reminders.save_config(STORE, enabled=bool(form.get("enabled")),
                               retention_days=int(form.get("retention_days") or 0))
     except ValueError as e:
@@ -1530,7 +1539,10 @@ async def reminders_page(request: Request):
     days = int(cfg.get("retention_days") or 0)
     keep = (t("Finished reminders are kept for {days} days, then removed for good.").format(days=days)
             if days else t("Finished reminders are kept for ever."))
-    body = (f"<h2>{esc(t('Reminders'))}</h2>{off}"
+    clock_line = (f"<p class=muted>{esc(t('The server thinks it is'))} "
+                  f"{esc(clock.label(clock.now(STORE)))}. "
+                  f"{esc(t('A reminder is not an alarm: it comes up the next time an agent uses the memory.'))}</p>")
+    body = (f"<h2>{esc(t('Reminders'))}</h2>{off}{clock_line}"
             f"<h3>{esc(t('Open'))}</h3>{open_tbl}"
             f"<h3>{esc(t('Archive'))}</h3><p class=muted>{esc(keep)}</p>{done_tbl}")
     return layout(t("Reminders"), body, wide=True)
