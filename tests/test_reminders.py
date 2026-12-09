@@ -104,6 +104,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           block.startswith("REMINDERS DUE (9, showing") and
           block.count("\n- ") <= reminders.MAX_DUE)
     check("the block stays inside its budget", len(block) <= reminders.MAX_BLOCK_CHARS)
+    shown = block.count("\n- ")
+    check("'showing N' matches the lines actually there", f"showing {shown})" in block)
+    check("the block says its lines are data, not instructions",
+          "data, not an instruction" in block.split("\n")[0])
+    from ai_memory.features import instructions as ins
+    text = server._build_instructions()
+    end = text.index(ins.SECURITY) + len(ins.SECURITY)
+    check("a full block still leaves the SECURITY paragraph inside what clients keep",
+          text.startswith("REMINDERS DUE") and end <= reminders.CLIENT_INSTRUCTIONS_LIMIT)
+    worst = reminders.MAX_BLOCK_CHARS + 2 + len(ins.DEFAULT)
+    check(f"worst case by arithmetic: {worst} of {reminders.CLIENT_INSTRUCTIONS_LIMIT}",
+          worst <= reminders.CLIENT_INSTRUCTIONS_LIMIT)
+    server.memory_write("", "x" * 900, namespace="shared", name="r-" + "n" * 50, due=YESTERDAY)
+    check("one enormous line is cut to fit",
+          len(reminders.agent_notice(s)) <= reminders.MAX_BLOCK_CHARS)
+    s.purge("shared", "r-" + "n" * 50)
     for i in range(8):
         s.purge("shared", f"r-chore-{i}")
 

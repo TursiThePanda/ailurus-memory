@@ -96,8 +96,11 @@ def _build_instructions() -> str:
         # Clients cut long instructions (Claude Code at 4,096 characters) and a due
         # reminder that is cut off has failed. Empty unless something is due, and
         # capped at reminders.MAX_BLOCK_CHARS.
-        try:
+        try:  # retention; its failure must not cost anyone a due reminder
             reminders.purge_if_due(STORE)
+        except Exception:
+            pass
+        try:
             due = reminders.agent_notice(
                 STORE, agent if MODE_HTTP else None,
                 (lambda ns: STORE.can(agent, ns, "r")) if MODE_HTTP else None)

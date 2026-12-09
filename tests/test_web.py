@@ -523,6 +523,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     s.write(content="a", description="noted", agent="claude", namespace="shared",
             name="noted", note="the reason for it")
     assert "the reason for it" in c.get("/memory?ns=shared&name=noted").text
+    r = c.post("/reminders/act", data={"csrf": csrf_of(pg), "ns": "shared",
+                                       "name": "noted", "action": "delete"})
+    assert "is not a reminder" in r.text, "the page never purges an ordinary record"
+    assert s.read("shared", "noted")["content"] == "a"
     print("reminders OK")
 
     # logout

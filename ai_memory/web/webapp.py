@@ -1552,6 +1552,10 @@ async def reminders_act(request: Request):
             STORE.update(namespace=ns, name=name, agent="owner", reminder=rem,
                          _trusted=True, note=f"{action} from the admin web")
         elif action == "delete":
+            # purge removes the history too; this page must only ever do that to a
+            # reminder, whatever namespace and name a request names
+            if STORE.read(ns, name).get("type") != reminders.TYPE:
+                raise ValueError(f"{ns}/{name} is not a reminder")
             STORE.purge(ns, name, agent="owner")
     except (FileNotFoundError, ValueError) as e:
         return _err(str(e), "/reminders")
