@@ -70,13 +70,14 @@ which is why Portainer on Docker Desktop is not covered here.
 A new container waits for the passphrase. Until it gets one, it shows as **starting** in
 the container list, and agents get errors.
 
-**Containers** → `ailurus-memory` → **Attach** (under *Quick actions*), then
-**Connect**. Type the passphrase and press Enter. On the very first start it asks twice,
-because a typo would lock the new memory for good. If you see no prompt, it was printed
-before you connected: type anyway. Then **Disconnect**.
+**Containers** → `ailurus-memory`, then **Attach** and connect. Portainer offers Attach
+only for a container running in interactive mode, which is what `stdin_open` and `tty`
+in the stack are for. Type the passphrase and press Enter. On the very first start it
+asks twice, because a typo would lock the new memory for good. If you see no prompt, it
+was printed before you connected: type anyway. Then disconnect.
 
-Use **Attach**, not **Console**. Console starts a new shell inside the container, which
-cannot answer a prompt that is waiting in the main process.
+Attach and Console are different things here. Console starts a new shell inside the
+container, and that shell cannot answer the prompt waiting in the main process.
 
 The container then shows as **healthy**. After every restart of the container or the
 host it is locked again and you repeat this step, unless you set up the unattended
@@ -86,7 +87,8 @@ unlock in section 5.
 
 ## 3. The first agent key
 
-**Containers** → `ailurus-memory` → **Console**, command `/bin/sh`, **Connect**. Then:
+**Containers** → `ailurus-memory` → **Console**. Pick `/bin/sh` as the command (if it
+is not in the list, switch on **Use custom command** and type it) and **Connect**. Then:
 
 ```sh
 ai-memory-manage add-agent claude-code
@@ -141,15 +143,21 @@ stores them and shows them in its UI, and anyone can read them with `docker insp
 
 ## 6. Upgrading
 
-Make a backup first (section 7). Then **Stacks** → `ailurus-memory` → **Editor** →
-**Update the stack**, with re-pulling the image switched on in the dialog that opens.
+Make a backup first (section 7).
+
+The simplest way is a pinned version. Put a version in the stack instead of `latest`
+(`ghcr.io/tursithepanda/ailurus-memory:1.8.0`). To upgrade, **Stacks** →
+`ailurus-memory` → **Editor**, change the tag to the new version and **Update the
+stack**. Portainer pulls the new tag because it does not have it yet. Read the
+[CHANGELOG](../../CHANGELOG.md) before you move to a new minor version.
+
+With `latest`, the image is already on the host, so Portainer has to be told to pull it
+again: switch on the option to re-pull the image when you update the stack (its name
+differs between Portainer versions).
+
 The data stays on the `ailurus-data` volume. After the restart the memory is locked
 again (section 2), unless you use the unattended unlock. Agents reconnect by themselves
 once it is unlocked.
-
-On a server you do not watch, pin a version instead of `latest`
-(`ghcr.io/tursithepanda/ailurus-memory:1.8.0`) and change the tag on purpose. Read the
-[CHANGELOG](../../CHANGELOG.md) before you move to a new minor version.
 
 ---
 
@@ -171,6 +179,8 @@ More in [docker.md, section 8](docker.md#8-backups).
 
 ## If something goes wrong
 
+- **There is no Attach for the container:** it was created without `stdin_open: true`
+  and `tty: true`. Add both to the stack and update it.
 - **The container stays "starting" and then turns "unhealthy":** it is waiting for the
   passphrase. Attach and unlock it (section 2).
 - **Agents get errors after a reboot:** same cause.

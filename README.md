@@ -75,11 +75,16 @@ The admin web is in English and Czech, with a dark mode that follows your system
 
 ```bash
 curl -O https://raw.githubusercontent.com/TursiThePanda/ailurus-memory/master/docker-compose.yml
+```
+
+Before the first start, change `AI_MEMORY_ALLOWED_HOSTS` in `docker-compose.yml` to the name your clients will use. It is read only on the first start; after that you change it in the admin web.
+
+```bash
 docker compose up -d && docker attach ailurus-memory     # first start: type a new passphrase twice, then Ctrl-P Ctrl-Q
 docker exec -it ailurus-memory ai-memory-manage add-agent claude   # prints the agent key
 ```
 
-Change `AI_MEMORY_ALLOWED_HOSTS` in the compose file to the name your clients will use. Details, unattended unlock, upgrades and checking the image signature: [docs/install/docker.md](docs/install/docker.md).
+Details, unattended unlock, upgrades and checking the image signature: [docs/install/docker.md](docs/install/docker.md).
 
 **Portainer:** as a stack, from the web UI only. Step by step: [docs/install/portainer.md](docs/install/portainer.md).
 
