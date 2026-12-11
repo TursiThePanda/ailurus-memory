@@ -652,6 +652,12 @@ if hasattr(time, "tzset"):
         os.environ["TZ"] = _tz
     time.tzset()
 assert webapp.local_time("") == "" and webapp.local_time("garbage") == "garbage"
+# Every stored timestamp goes through local_time. The record page printed `created` as a
+# raw UTC slice (13:53) next to `last ... at` in local time (14:53), and agent, attachment
+# and verified times were raw too.
+_src = open(webapp.__file__, encoding="utf-8").read()
+for _raw in ("esc(a['created'][:", "esc((a.get('created')", "esc((m.get('created')", "esc(v[:16])"):
+    assert _raw not in _src, f"raw UTC timestamp printed: {_raw}"
 print("local time OK")
 
 # colour rule: green = success, yellow = warning, red = error -- and every class used exists

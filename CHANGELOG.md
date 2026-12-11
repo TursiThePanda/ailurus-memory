@@ -4,6 +4,15 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [Unreleased]
+
+### Fixed
+- **The admin web shows every stored time in local time.** The record page printed
+  `created` as a raw UTC timestamp (`2026-12-11T13:53`) right next to `last … at` in
+  local time (`14:53`). The time a record was checked, and the dates an agent and an
+  attachment were created, were raw UTC too, so near midnight they could show the wrong
+  day.
+
 ## [1.8.0] — 2026-12-09
 
 ### Changed

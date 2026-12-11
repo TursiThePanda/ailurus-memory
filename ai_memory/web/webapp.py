@@ -538,7 +538,7 @@ async def dashboard(request: Request):
     rows = ""
     for a in agents:
         perms = ", ".join(f"{esc(k)}={esc(v)}" for k, v in a["permissions"].items())
-        rows += (f"<tr><td>{esc(a['name'])}</td><td>{perms}</td><td>{esc(a['created'][:10])}</td>"
+        rows += (f"<tr><td>{esc(a['name'])}</td><td>{perms}</td><td>{esc(local_time(a['created'])[:10])}</td>"
                  f"<td><form method=post action='/agents/rotate' style='display:inline'>"
                  f"{csrf_field(request)}<input type=hidden name=name value='{esc(a['name'])}'>"
                  f"<button>{esc(t('Rotate key'))}</button></form> "
@@ -890,7 +890,7 @@ def _verified_detail(m: dict) -> str:
                                           'against reality'))}</span>")
     age = _age_days(v)
     how_old = f" ({int(age)} {esc(t('days ago'))})" if age is not None else ""
-    return f"{esc(v[:16])}{how_old} · {esc(m.get('verified_by') or '?')}"
+    return f"{esc(local_time(v))}{how_old} · {esc(m.get('verified_by') or '?')}"
 
 
 def _age_days(ts: str) -> float | None:
@@ -1144,7 +1144,7 @@ def _attachments_panel(request: Request, ns: str, name: str) -> str:
             f"<span class=muted>{esc(a.get('description') or '')}</span></td>"
             f"<td class=muted>{esc(a.get('mime') or '')}</td>"
             f"<td class=num>{esc(_human_size(a['bytes']))}</td>"
-            f"<td class=muted>{esc((a.get('created') or '')[:10])}<br>{esc(a.get('author') or '')}</td>"
+            f"<td class=muted>{esc(local_time(a.get('created') or '')[:10])}<br>{esc(a.get('author') or '')}</td>"
             f"<td><form method=post action='/memory/attachment/delete' class=inline"
             f" onsubmit=\"return confirm('{esc(t('Delete this attachment?'))}')\">"
             f"{csrf_field(request)}"
@@ -1210,7 +1210,7 @@ async def memory_view(request: Request):
 <h2>{esc(ns)}/{esc(name)}</h2>
 <p class=muted>{esc(t('author'))} <strong>{esc(m['author'])}</strong>, {esc(t('last'))}
 {esc(m['updated_by'])} {esc(t('at'))} {esc(local_time(m['updated']))} ·
-{esc(t('created'))} {esc((m.get('created') or '')[:16])}</p>
+{esc(t('created'))} {esc(local_time(m.get('created') or ''))}</p>
 
 <form method=post action="/memory/save">
 {csrf_field(request)}
