@@ -74,45 +74,10 @@ the right owner automatically. For a bind mount, prepare the directory first:
 
 ---
 
-### In Portainer (as a stack)
+### In Portainer
 
-Portainer → **Stacks** → **Add stack** → **Web editor**, name it `ailurus-memory`, paste
-this and **Deploy the stack**. It is the same as `docker-compose.yml`, trimmed to what a
-stack needs; change the host name and the admin allow-list to yours.
-
-```yaml
-services:
-  ailurus-memory:
-    image: ghcr.io/tursithepanda/ailurus-memory:latest
-    container_name: ailurus-memory
-    restart: unless-stopped
-    network_mode: host          # the app must see real client IPs (see section 2)
-    stdin_open: true            # so the console can unlock it
-    tty: true
-    init: true
-    environment:
-      AI_MEMORY_ALLOWED_HOSTS: "memory.example.org,localhost,127.0.0.1"
-      AI_MEMORY_ADMIN_ALLOW: "127.0.0.1/32,::1/128,192.0.2.0/24"   # your LAN
-      # AI_MEMORY_PORT: "8080"
-      # Unattended unlock (b) below): uncomment this AND the passphrase volume line.
-      # AI_MEMORY_PASSPHRASE_FILE: /run/secrets/ai_memory_passphrase
-    volumes:
-      - ailurus-data:/data
-      # - /srv/ailurus-memory/passphrase.txt:/run/secrets/ai_memory_passphrase:ro
-volumes:
-  ailurus-data:
-```
-
-Portainer's web editor has no directory next to the stack file, so Compose
-`secrets: file:` with a relative path does not work there. For unattended unlock, put the
-passphrase in a file on the host (`chown 10001:10001`, `chmod 400`), mount it read-only as
-shown, and set `AI_MEMORY_PASSPHRASE_FILE`. Avoid putting the passphrase itself into the
-stack's environment variables: Portainer stores and shows them in its UI.
-
-To unlock by hand instead: **Containers** → `ailurus-memory` → **Console** → **Attach**,
-type the passphrase (twice on the very first start) and press Enter, then close the
-console. The first agent key: **Console** → **Exec** with `/bin/sh`, then
-`ai-memory-manage add-agent claude-code`.
+Installing it as a Portainer stack, from the web UI only, has its own page:
+[portainer.md](portainer.md).
 
 ## 3. Unlock it
 
