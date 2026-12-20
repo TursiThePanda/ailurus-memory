@@ -1,0 +1,16 @@
+Ailurus Memory: first launch
+============================
+
+1. Drag Ailurus Memory to the Applications folder.
+
+2. Open it. Ailurus Memory is free and is not signed with a paid Apple developer
+   certificate, so the first time macOS refuses to open it:
+     - open System Settings > Privacy & Security,
+     - scroll down to "Ailurus Memory was blocked..." and click "Open Anyway",
+     - confirm with your password or Touch ID.
+   This is needed only once. Updates install without asking again.
+
+3. Ailurus Memory lives in the menu bar. Its menu has "Check for Updates...".
+
+Help and source: https://github.com/TursiThePanda/ailurus-memory
+Licence: PolyForm Noncommercial 1.0.0

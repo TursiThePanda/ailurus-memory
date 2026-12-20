@@ -18,12 +18,8 @@
 #                           The public key only: base64 EdDSA, never the private one.
 #   AILURUS_SPARKLE_CACHE   where Sparkle's release archive is kept (default: dist/sparkle)
 #
-# Signing: every Mach-O file inside the bundle is signed on its own, deepest first, and the
-# bundle last. `codesign --deep` is deliberately not used: it signs in an order of its own
-# and Apple documents it as unsuitable for producing a signature. Sparkle.framework holds
-# bundles of its own (two XPC services, Updater.app): those are signed AS bundles, from the
-# inside out -- XPC services and Updater.app, then Autoupdate, then the framework -- because
-# signing only their executables leaves a bundle whose seal does not cover its resources.
+# Signing is packaging/sign_macos.sh (see there for how and why); the release workflow runs
+# the same script again with the release certificate, on a different runner.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # this script lives in packaging/
@@ -70,38 +66,5 @@ if [ "$WITH_SPARKLE" = 1 ]; then
     ditto "$SPARKLE_CACHE/$SPARKLE_VERSION/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 fi
 
-SIGN=(codesign --force --sign "$IDENTITY")
-[ -z "${AILURUS_SIGN_KEYCHAIN:-}" ] || SIGN+=(--keychain "$AILURUS_SIGN_KEYCHAIN")
-# A self-made certificate cannot be time-stamped by Apple's server.
-SIGN+=(--timestamp=none)
-
-# Mach-O files, deepest path first. Symlinks are skipped: they are signed through their target.
-# Sparkle.framework is left for the next step; its executables are signed with their bundles.
-n=0
-while IFS= read -r f; do
-    "${SIGN[@]}" "$f"
-    n=$((n + 1))
-done < <(find "$APP" -type f -print0 | xargs -0 file | grep 'Mach-O' | cut -d: -f1 \
-         | grep -v '/Sparkle\.framework/' \
-         | awk '{ print gsub("/", "/") "\t" $0 }' | sort -rn | cut -f2-)
-
-if [ "$WITH_SPARKLE" = 1 ]; then
-    SPK="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
-    [ -d "$SPK/Updater.app" ] || { echo "unexpected Sparkle layout: no $SPK/Updater.app"; exit 1; }
-    # Nested bundles first, then the bare helper, then the framework that holds them.
-    # --preserve-metadata keeps the entitlements Sparkle ships on its XPC services.
-    for b in "$SPK"/XPCServices/*.xpc "$SPK/Updater.app"; do
-        "${SIGN[@]}" --preserve-metadata=entitlements "$b"
-        codesign --verify --strict "$b"
-        n=$((n + 1))
-    done
-    "${SIGN[@]}" "$SPK/Autoupdate"
-    "${SIGN[@]}" "$APP/Contents/Frameworks/Sparkle.framework"
-    codesign --verify --deep --strict "$APP/Contents/Frameworks/Sparkle.framework"
-    n=$((n + 2))
-fi
-"${SIGN[@]}" --identifier "$BUNDLE_ID" "$APP"
-echo "signed $n files + the bundle with identity '$IDENTITY'"
-
-codesign --verify --deep --strict --verbose=2 "$APP"
+AILURUS_SIGN_IDENTITY="$IDENTITY" ./packaging/sign_macos.sh "$APP"
 echo "built: $APP"

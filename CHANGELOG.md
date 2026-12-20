@@ -7,6 +7,10 @@ private repository; their entries are summaries of its history.
 ## [Unreleased]
 
 ### Added
+- **macOS: release build.** The release workflow builds the app on a macOS runner, runs the
+  whole test suite there, signs it with the release certificate in a separate job, and
+  attaches `ailurus-memory-<version>-macos.dmg` (listed in `SHA256SUMS`) and Sparkle's
+  `appcast.xml` to the release.
 - **macOS: start at login.** A switch in the menu-bar menu and in Settings → Autostart
   (off by default) writes a LaunchAgent in `~/Library/LaunchAgents`, and only when the
   app runs from Applications. The menu also opens the log folder.
