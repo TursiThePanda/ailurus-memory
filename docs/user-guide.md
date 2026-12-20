@@ -10,8 +10,10 @@ Every [release](https://github.com/TursiThePanda/ailurus-memory/releases) carrie
 |---|---|
 | `ailurus-memory-<version>-windows-setup.exe` | Windows installer (per-user, no admin prompt) |
 | `ailurus-memory-<version>-windows-portable.zip` | the same program, unpacked instead of installed |
+| `ailurus-memory-<version>-macos.dmg` | macOS app (Apple Silicon, macOS 13+), see [docs/install/macos.md](install/macos.md) |
 | `ailurus-memory-<version>-linux-portable.tar.gz` | Linux x86_64 binary, portable |
-| `SHA256SUMS` | checksums of the three files above |
+| `appcast.xml` | the update feed the macOS app reads; not for downloading by hand |
+| `SHA256SUMS` | checksums of the installers and archives above (not of `appcast.xml`) |
 | `ghcr.io/tursithepanda/ailurus-memory:<version>` | container image, amd64 + arm64. See [docs/install/docker.md](install/docker.md) |
 
 For a full Linux installation (systemd unit, tray indicator), use the source and
@@ -25,6 +27,13 @@ first time you run the installer, Windows shows *"Windows protected your PC"*. C
 **More info**, check the file name, then click **Run anyway**. Check the checksum
 (below) before you do that. SmartScreen cannot tell you the file is genuine, but the
 checksum can.
+
+### macOS first launch
+
+The app is signed with the project's own certificate, not an Apple Developer ID, and is
+not notarised. The first time, macOS blocks it: open **System Settings → Privacy &
+Security**, scroll to **Security**, click **Open Anyway** and confirm. Step by step:
+[docs/install/macos.md](install/macos.md).
 
 ### Checking a download
 

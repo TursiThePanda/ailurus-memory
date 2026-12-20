@@ -7,6 +7,10 @@ private repository; their entries are summaries of its history.
 ## [Unreleased]
 
 ### Added
+- **macOS: documentation.** [docs/install/macos.md](docs/install/macos.md) covers the
+  disk image, the first start (*Privacy & Security* → *Open Anyway*), the menu bar,
+  updates and removal; the README and the user guide link to it. Apple Silicon only,
+  macOS 13 or newer, tested on macOS 27.
 - **macOS: release build.** The release workflow builds the app on a macOS runner, runs the
   whole test suite there, signs it with the release certificate in a separate job, and
   attaches `ailurus-memory-<version>-macos.dmg` (listed in `SHA256SUMS`) and Sparkle's
