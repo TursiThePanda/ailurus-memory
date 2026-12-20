@@ -28,11 +28,7 @@ a degradation, not a fault, and the caller must cope with `load()` returning Non
 """
 from __future__ import annotations
 
-import os
-
-# Overridable so a build that must not touch the real entry (the macOS trial) can use
-# its own. Unset, this is exactly what it always was.
-SERVICE = os.environ.get("AI_MEMORY_KEYCHAIN_SERVICE") or "ai-memory"
+SERVICE = "ai-memory"
 ACCOUNT = "master-passphrase"
 
 

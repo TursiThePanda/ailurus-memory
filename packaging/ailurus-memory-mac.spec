@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller build of the macOS TRIAL app: a FOLDER inside Ailurus Memory Trial.app
+"""PyInstaller build of the macOS app: a FOLDER inside Ailurus Memory.app
 (not one file -- a onefile build unpacks itself to a temp directory on every start,
 which a signed app must not do), menu-bar only, arm64 only.
 
@@ -18,8 +18,8 @@ import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, '..'))
 VERSION = os.environ.get('AILURUS_APP_VERSION', '0.0.0')
-NAME = 'Ailurus Memory Trial'
-BUNDLE_ID = 'io.github.tursithepanda.ailurus-memory.trial'
+NAME = 'Ailurus Memory'
+BUNDLE_ID = 'io.github.tursithepanda.ailurus-memory'
 
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
          for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg')]
@@ -60,7 +60,7 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,          # onedir: the binaries go to COLLECT
-    name='ailurus-memory-trial',
+    name='ailurus-memory',
     debug=False,
     strip=False,
     upx=False,
@@ -70,7 +70,7 @@ exe = EXE(
     codesign_identity=None,         # build_macos.sh signs, each binary separately
     entitlements_file=None,
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='ailurus-memory-trial')
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='ailurus-memory')
 
 SPARKLE_PLIST = {}
 if os.environ.get('AILURUS_SPARKLE_FEED_URL') and os.environ.get('AILURUS_SPARKLE_PUBLIC_KEY'):
@@ -82,7 +82,7 @@ if os.environ.get('AILURUS_SPARKLE_FEED_URL') and os.environ.get('AILURUS_SPARKL
         'SUScheduledCheckInterval': 0,
     }
     if os.environ['AILURUS_SPARKLE_FEED_URL'].startswith(('http://127.0.0.1', 'http://localhost')):
-        # the trial's own update source on this Mac: plain http, allowed for the local network only
+        # a local update source (packaging/try_update_macos.sh): plain http, local network only
         SPARKLE_PLIST['NSAppTransportSecurity'] = {'NSAllowsLocalNetworking': True}
 
 app = BUNDLE(

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build "Ailurus Memory Trial.app" (arm64, menu-bar only) and sign it.
+# Build "Ailurus Memory.app" (arm64, menu-bar only) and sign it.
 #
 #   ./packaging/build_macos.sh [version]      default: the version in ai_memory/core/version.py
 #
@@ -35,9 +35,9 @@ SPARKLE_VERSION="2.10.1"
 SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
 SPARKLE_URL="https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
 SPARKLE_CACHE="${AILURUS_SPARKLE_CACHE:-dist/sparkle}"
-BUNDLE_ID="io.github.tursithepanda.ailurus-memory.trial"
+BUNDLE_ID="io.github.tursithepanda.ailurus-memory"
 OUT="dist/macos/$V"
-APP="$OUT/Ailurus Memory Trial.app"
+APP="$OUT/Ailurus Memory.app"
 
 [ "$(uname -s)" = Darwin ] || { echo "this builds the macOS app; run it on a Mac"; exit 1; }
 [ "$(uname -m)" = arm64 ] || { echo "arm64 only; this is $(uname -m)"; exit 1; }
@@ -64,7 +64,7 @@ rm -rf "$OUT" "build/macos-$V"
 AILURUS_APP_VERSION="$V" "$PY" -m PyInstaller --noconfirm --clean \
     --distpath "$OUT" --workpath "build/macos-$V" packaging/ailurus-memory-mac.spec
 [ -d "$APP" ] || { echo "PyInstaller produced no $APP"; exit 1; }
-rm -rf "$OUT/ailurus-memory-trial"      # the plain folder COLLECT leaves next to the .app
+rm -rf "$OUT/ailurus-memory"      # the plain folder COLLECT leaves next to the .app
 if [ "$WITH_SPARKLE" = 1 ]; then
     # ditto keeps the framework's symlinks (Versions/Current, ...), which cp -R would not.
     ditto "$SPARKLE_CACHE/$SPARKLE_VERSION/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"

@@ -1,4 +1,4 @@
-"""Updates of the macOS trial app through Sparkle 2, loaded with PyObjC.
+"""Updates of the macOS app through Sparkle 2, loaded with PyObjC.
 
 Sparkle.framework is not linked into anything: build_macos.sh copies it into
 Contents/Frameworks and this module loads it at run time with `objc.loadBundle`. The

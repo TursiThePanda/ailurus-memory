@@ -99,12 +99,8 @@ def main():
     from ai_memory.core.store import SecureStore
     from ai_memory.desktop import mac
 
-    check("keystore keeps the real service name when nothing overrides it",
-          subprocess.run([sys.executable, "-c",
-                          "from ai_memory.core import keystore; print(keystore.SERVICE)"],
-                         cwd=HERE, capture_output=True, text=True,
-                         env={k: v for k, v in os.environ.items()
-                              if k != "AI_MEMORY_KEYCHAIN_SERVICE"}).stdout.strip() == "ai-memory")
+    check("the Keychain entry is the same one as on the other platforms",
+          keystore.SERVICE == "ai-memory")
 
     # ---- first run
     db = paths.db_path()
@@ -189,10 +185,13 @@ def main():
     app.passphrase = "pw"
     app.build_bar()
     titles = [c.args[0] for c in ak.NSMenuItem.alloc.return_value.initWithTitle_action_keyEquivalent_.call_args_list]
-    check("menu: state, admin web, log folder, test items and quit are all there",
-          any(t.startswith("Ailurus Memory Trial") for t in titles) and "Starting" in titles
+    check("menu: state, admin web, log folder, Keychain items and quit are all there",
+          any(t.startswith("Ailurus Memory ") and "Trial" not in t for t in titles)
+          and "Starting" in titles
           and "Open admin web" in titles and "Open log folder" in titles
-          and "Remember passphrase (test)" in titles and any(t.startswith("Quit") for t in titles))
+          and "Remember passphrase in Keychain" in titles
+          and any(t.startswith("Quit") for t in titles))
+    check("no menu text says (test) or trial", not any("(test)" in t or "rial" in t for t in titles))
     app.on_state("Stopped", "The server stopped.")
     check("a stopped server is shown in the menu and said out loud",
           app.state == "Stopped" and app.ui.messages == ["The server stopped."]
@@ -299,13 +298,14 @@ def main():
     check("the delegate method is a real selector",
           mac._target_class(real).applicationWillTerminate_.selector == b"applicationWillTerminate:")
 
-    # ---- the trial must not be mistaken for the real thing
+    # ---- the entry point presets nothing: the defaults of the other platforms
     home = tempfile.mkdtemp()
     r = subprocess.run([sys.executable, os.path.join(HERE, "packaging", "entry_mac.py"), "status"],
                        cwd=HERE, capture_output=True, text=True,
                        env={"HOME": home, "PYTHONPATH": HERE, "PATH": os.environ["PATH"]})
-    check("the trial entry point uses its own directory and port 18080",
-          "Ailurus Memory Trial" in r.stdout and ":18080" in r.stdout)
+    check("the entry point uses port 8080 and the ai-memory folder, nothing trial-like",
+          ":8080" in r.stdout and "Library/Application Support/ai-memory" in r.stdout
+          and "rial" not in r.stdout and ":18080" not in r.stdout)
 
     bad = [label for label, ok in checks if not ok]
     print(f"\n{len(checks) - len(bad)}/{len(checks)} passed")

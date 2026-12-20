@@ -1,39 +1,40 @@
 #!/usr/bin/env bash
-# Try an update of "Ailurus Memory Trial.app" end to end, on this Mac only.
+# Try an update of "Ailurus Memory.app" end to end, on this Mac only, with a throw-away
+# update source and key (the real release is not made here).
 #
-#   ./packaging/trial_macos.sh build     builds 0.0.1 and 0.0.2, signs the update source
-#   ./packaging/trial_macos.sh serve     serves it on http://127.0.0.1:18081 (Ctrl-C ends it)
+#   ./packaging/try_update_macos.sh build     builds 0.0.1 and 0.0.2, signs the update source
+#   ./packaging/try_update_macos.sh serve     serves it on http://127.0.0.1:18081 (Ctrl-C ends it)
 #
 # `build` does everything that needs the signing identity and the network; `serve` needs
 # neither and opens nothing but one listening socket on 127.0.0.1.
 #
-# Then: copy dist/macos/0.0.1/"Ailurus Memory Trial.app" to /Applications, start it (the
+# Then: copy dist/macos/0.0.1/"Ailurus Memory.app" to /Applications, start it (the
 # server runs), choose "Check for Updates..." in its menu and install 0.0.2. The app must
-# stop its server, let go of port 18080, be replaced and come up again as 0.0.2 -- by
-# itself when the passphrase is in the Keychain ("Remember passphrase (test)"), after
+# stop its server, let go of port 8080, be replaced and come up again as 0.0.2 -- by
+# itself when the passphrase is in the Keychain ("Remember passphrase in Keychain"), after
 # asking for it otherwise.
 #
 # Environment:
 #   AILURUS_SIGN_IDENTITY, AILURUS_SIGN_KEYCHAIN   as for build_macos.sh (unset: ad-hoc)
 #   PYTHON                       as for build_macos.sh (also needs `cryptography`)
-#   AILURUS_TRIAL_DIR            key, update source (default: dist/trial)
-#   AILURUS_TRIAL_FEED_PORT      default 18081
+#   AILURUS_TRY_DIR            key, update source (default: dist/try-update)
+#   AILURUS_TRY_FEED_PORT      default 18081
 #
-# The Sparkle key made here is a THROW-AWAY one: a file in $AILURUS_TRIAL_DIR (mode 600),
+# The Sparkle key made here is a THROW-AWAY one: a file in $AILURUS_TRY_DIR (mode 600),
 # never the Keychain, never git. Only its public half goes into the app, through the
-# AILURUS_SPARKLE_PUBLIC_KEY build variable. Delete the folder and the trial key is gone.
+# AILURUS_SPARKLE_PUBLIC_KEY build variable. Delete the folder and the throw-away key is gone.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # this script lives in packaging/
 
-DIR="${AILURUS_TRIAL_DIR:-dist/trial}"
-PORT="${AILURUS_TRIAL_FEED_PORT:-18081}"
+DIR="${AILURUS_TRY_DIR:-dist/try-update}"
+PORT="${AILURUS_TRY_FEED_PORT:-18081}"
 PY="${PYTHON:-.venv/bin/python}"
 FEED="$DIR/feed"
 KEY="$DIR/sparkle_private_key"
 OLD=0.0.1
 NEW=0.0.2
-APPNAME="Ailurus Memory Trial.app"
+APPNAME="Ailurus Memory.app"
 export AILURUS_SPARKLE_CACHE="${AILURUS_SPARKLE_CACHE:-dist/sparkle}"
 SPARKLE_BIN="$AILURUS_SPARKLE_CACHE/2.10.1/bin"      # keep in step with build_macos.sh
 
@@ -67,7 +68,7 @@ PYEOF
 cmd_build() {
     [ "$(uname -s)" = Darwin ] || { echo "run this on a Mac"; exit 1; }
     mkdir -p "$DIR"
-    [ -f "$KEY" ] || { make_key >/dev/null; echo "made the trial key $KEY"; }
+    [ -f "$KEY" ] || { make_key >/dev/null; echo "made the throw-away key $KEY"; }
     PUB="$(public_key)"
 
     export AILURUS_SPARKLE_FEED_URL="http://127.0.0.1:$PORT/appcast.xml"
@@ -78,7 +79,7 @@ cmd_build() {
 
     # The update source holds the NEW version only; the old one is what gets installed.
     rm -rf "$FEED"; mkdir -p "$FEED"
-    ZIP="Ailurus-Memory-Trial-$NEW.zip"
+    ZIP="Ailurus-Memory-$NEW.zip"
     ditto -c -k --sequesterRsrc --keepParent "dist/macos/$NEW/$APPNAME" "$FEED/$ZIP"
     # The appcast is written here, not by generate_appcast: that tool unpacks every archive
     # into ~/Library/Caches, which is one more thing to go wrong for a one-item feed.
@@ -89,7 +90,7 @@ cmd_build() {
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Ailurus Memory Trial (local trial source)</title>
+    <title>Ailurus Memory (local update source)</title>
     <item>
       <title>Version $NEW</title>
       <pubDate>$(LC_ALL=C date -u +"%a, %d %b %Y %H:%M:%S +0000")</pubDate>
@@ -109,7 +110,7 @@ XML
     echo
     echo "built:  dist/macos/$OLD/$APPNAME   <- install this one"
     echo "        dist/macos/$NEW/$APPNAME   <- what the update source offers"
-    echo "next:   ./packaging/trial_macos.sh serve"
+    echo "next:   ./packaging/try_update_macos.sh serve"
 }
 
 cmd_serve() {

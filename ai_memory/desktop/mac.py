@@ -28,7 +28,7 @@ from ai_memory.core import keystore, paths
 from ai_memory.desktop import updater, wizard
 from ai_memory.desktop.tray import ICON, Supervisor
 
-NAME = "Ailurus Memory Trial"
+NAME = "Ailurus Memory"
 WRONG_TRIES = 3
 NSTerminateNow, NSTerminateLater = 1, 2     # NSApplicationTerminateReply
 
@@ -411,8 +411,8 @@ class App:
         if self.updates is not None:
             bar.add("update", "Check for Updates\u2026", self.check_updates)
             bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
-        bar.add("remember", "Remember passphrase (test)", self.remember)
-        bar.add("forget", "Forget remembered passphrase (test)", self.forget)
+        bar.add("remember", "Remember passphrase in Keychain", self.remember)
+        bar.add("forget", "Forget passphrase in Keychain", self.forget)
         bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
         bar.add("quit", "Quit (stops the memory)", self.quit)
         bar.target.on_terminate = self.stop_all
