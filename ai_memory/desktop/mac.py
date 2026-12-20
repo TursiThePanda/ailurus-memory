@@ -24,7 +24,7 @@ import webbrowser
 from pathlib import Path
 
 from ai_memory import cli
-from ai_memory.core import keystore, paths
+from ai_memory.core import keystore, launchagent, paths
 from ai_memory.desktop import updater, wizard
 from ai_memory.desktop.tray import ICON, Supervisor
 
@@ -294,6 +294,9 @@ class MenuBar:
             button.setTitle_("AM")          # a missing icon is not a reason not to start
         button.setToolTip_(NAME)
 
+    def set_checked(self, key: str, on: bool) -> None:
+        self.items[key].setState_(1 if on else 0)      # NSControlStateValueOn / Off
+
     def set_state(self, state: str) -> None:
         self.items["state"].setTitle_(state)
         self.item.button().setToolTip_(f"{NAME}: {state}")
@@ -354,6 +357,22 @@ class App:
         self.ui.message(NAME, "Removed from the Keychain." if keystore.forget()
                         else "Nothing to remove, or the Keychain refused.")
 
+    def toggle_login(self) -> None:
+        """Start at login: a LaunchAgent plist, written only from Applications (see
+        core/launchagent.py). The check mark shows what is on disk afterwards, not what
+        was asked for."""
+        try:
+            if launchagent.status().enabled:
+                launchagent.disable()
+            elif launchagent.enable():
+                self.ui.message(NAME, "Starting at login can be set up only when Ailurus "
+                                "Memory is in the Applications folder. Move it there, "
+                                "open it from there and try again.")
+        except OSError as exc:
+            self.ui.message(NAME, f"Could not change it: {exc}")
+        if self.bar:
+            self.bar.set_checked("login", launchagent.status().enabled)
+
     def check_updates(self) -> None:
         if self.updates is not None:
             updater.check_for_updates(self.updates)
@@ -411,6 +430,9 @@ class App:
         if self.updates is not None:
             bar.add("update", "Check for Updates\u2026", self.check_updates)
             bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
+        bar.add("login", "Start at login", self.toggle_login)
+        bar.set_checked("login", launchagent.status().enabled)
+        bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
         bar.add("remember", "Remember passphrase in Keychain", self.remember)
         bar.add("forget", "Forget passphrase in Keychain", self.forget)
         bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
@@ -430,6 +452,11 @@ class App:
         if bundle and str(bundle).endswith(".app"):
             updater.clear_own_quarantine(Path(str(bundle)))
         self.updates = updater.load(ak)
+        try:
+            # moved or updated into another place: keep an existing login item pointing here
+            launchagent.refresh()
+        except OSError as exc:
+            cli.trace(f"mac: could not refresh the login item: {exc}")
         # An update relaunches the app a moment after the old one quit; the port may
         # still be closing. Only a port that stays busy is somebody else's.
         if not updater.wait_port_free(cli.PORT, 10.0):

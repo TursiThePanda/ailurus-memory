@@ -34,7 +34,7 @@ HIDDEN = [
     'ai_memory.features.timeline', 'ai_memory.features.reminders',
     'ai_memory.features.clock', 'tzdata',
     'keyring.backends.macOS', 'keyring.backends.chainer', 'keyring.backends.fail',
-    'ai_memory.core.version',
+    'ai_memory.core.version', 'ai_memory.core.launchagent',
     'uvicorn.loops.auto', 'uvicorn.protocols.http.auto',
     'uvicorn.protocols.websockets.auto', 'uvicorn.lifespan.on',
     # the front end, imported by entry_mac.py only when started without arguments

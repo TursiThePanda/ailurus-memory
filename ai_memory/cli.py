@@ -33,7 +33,7 @@ import sys
 import time
 from pathlib import Path
 
-from ai_memory.core import paths
+from ai_memory.core import launchagent, paths
 HOST = os.environ.get("AI_MEMORY_HOST", "127.0.0.1")
 # One port since 1.2.0. AI_MEMORY_MCP_PORT is still accepted (it named the port that
 # kept its job); AI_MEMORY_WEB_PORT no longer means anything and says so.
@@ -656,6 +656,13 @@ def _desktop_entry_hidden(path: Path) -> bool:
 
 def autostart_status() -> dict:
     """What starts at login. None means 'not applicable on this platform'."""
+    if sys.platform == "darwin":
+        # The app itself starts at login (a LaunchAgent), so one switch, like Windows.
+        # It can be switched ON only from /Applications; an entry that exists is shown
+        # (and can be removed) wherever this copy runs from.
+        st = launchagent.status()
+        return {"service": st.enabled if (st.available or st.enabled) else None,
+                "indicator": None, "mac": True}
     if sys.platform == "win32":
         lnk, cmd = _win_startup_entries()
         on = lnk.exists() or cmd.exists()
@@ -673,6 +680,13 @@ def autostart_status() -> dict:
 
 def set_autostart(part: str, enabled: bool) -> str:
     """Turn one part on or off. Returns a line describing what happened."""
+    if sys.platform == "darwin":
+        if not enabled:
+            launchagent.disable()
+            return "autostart: off"
+        why = launchagent.enable()
+        return ("autostart: on" if not why else
+                f"autostart: not switched on ({why}; move the app there first)")
     if sys.platform == "win32":
         lnk, cmd = _win_startup_entries()
         disabled_lnk = lnk.with_suffix(".lnk.disabled")
@@ -715,7 +729,7 @@ def set_autostart(part: str, enabled: bool) -> str:
 
 
 def cmd_autostart(args) -> int:
-    parts = ("service",) if sys.platform == "win32" else ("service", "indicator")
+    parts = ("service",) if sys.platform in ("win32", "darwin") else ("service", "indicator")
     if args.state is None:
         status = autostart_status()
         for part in parts:

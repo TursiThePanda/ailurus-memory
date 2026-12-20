@@ -338,6 +338,29 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         assert "/settings/autostart" not in page.text and "no systemd" in page.text
     print("settings without systemd OK")
 
+    # macOS: one switch with its own wording, and an explanation (no form) when the app
+    # does not run from Applications.
+    with mock.patch.object(webapp.cli, "autostart_status",
+                           return_value={"service": False, "indicator": None, "mac": True}), \
+         mock.patch.object(webapp.cli, "set_autostart") as set_as:
+        page = c.get("/settings")
+        assert "/settings/autostart" in page.text and "Start Ailurus Memory when I log in" in page.text
+        assert "Keychain" in page.text and "systemd" not in page.text and "tray icon" not in page.text
+        r = c.post("/settings/autostart", data={"csrf": csrf_of(page.text), "service": "1"},
+                   follow_redirects=False)
+        assert r.status_code == 303
+        set_as.assert_called_once_with("service", True)
+    with mock.patch.object(webapp.cli, "autostart_status",
+                           return_value={"service": None, "indicator": None, "mac": True}), \
+         mock.patch.object(webapp.cli, "set_autostart") as set_as:
+        page = c.get("/settings")
+        assert "/settings/autostart" not in page.text and "Applications" in page.text
+        assert "systemd" not in page.text
+        c.post("/settings/autostart", data={"csrf": csrf_of(page.text), "service": "1"},
+               follow_redirects=False)
+        assert not set_as.called, "outside Applications the web must not switch it on"
+    print("macOS autostart switch through the UI OK")
+
     # Installation block: version, mode and every path, with the overriding variable
     # named only when it is actually set.
     from ai_memory.core.version import __version__

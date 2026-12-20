@@ -200,6 +200,46 @@ def main():
         app.remember()
     check("Remember passphrase goes through keystore.save", sv.call_args.args == ("pw",))
     check("no Check for Updates item in a build without Sparkle", "update" not in app.bar.items)
+
+    # ---- the log folder
+    with mock.patch.object(mac.subprocess, "Popen") as popen:
+        app.open_logs()
+    check("Open log folder opens the log directory with `open` (and creates it)",
+          popen.call_args.args[0] == ["open", str(mac.cli.LOG_DIR)] and mac.cli.LOG_DIR.is_dir())
+
+    # ---- start at login (redirected: the real ~/Library/LaunchAgents is never touched)
+    from ai_memory.core import launchagent
+    lroot = Path(tempfile.mkdtemp())
+    (lroot / "Applications" / "Ailurus Memory.app").mkdir(parents=True)
+    inside = lroot / "Applications" / "Ailurus Memory.app"
+    outside = lroot / "Downloads" / "Ailurus Memory.app"
+    check("menu: Start at login is there, off by default",
+          "Start at login" in titles and "login" in app.bar.items
+          and app.bar.items["login"].setState_.call_args.args == (0,))
+    with mock.patch.object(launchagent, "agents_dir", lambda: lroot / "LaunchAgents"), \
+         mock.patch.object(launchagent, "application_dirs", lambda: (lroot / "Applications",)):
+        with mock.patch.object(launchagent, "current_bundle", lambda executable=None: outside):
+            app.toggle_login()
+            check("from outside Applications: refused with an explanation, nothing written",
+                  not launchagent.plist_path().exists() and "Applications" in app.ui.messages[-1]
+                  and app.bar.items["login"].setState_.call_args.args == (0,))
+        with mock.patch.object(launchagent, "current_bundle", lambda executable=None: inside):
+            app.toggle_login()
+            check("from Applications: the entry is written and the item gets its check mark",
+                  launchagent.plist_path().exists()
+                  and app.bar.items["login"].setState_.call_args.args == (1,))
+            app.toggle_login()
+            check("a second click removes it and clears the mark",
+                  not launchagent.plist_path().exists()
+                  and app.bar.items["login"].setState_.call_args.args == (0,))
+            launchagent.enable(inside)
+            moved = lroot / "Applications" / "Other.app"
+            moved.mkdir()
+            with mock.patch.object(launchagent, "current_bundle", lambda executable=None: moved):
+                launchagent.refresh()
+            check("an existing entry is repointed when the app runs from another place in Applications",
+                  launchagent.read()["ProgramArguments"][-1] == str(moved))
+            launchagent.disable()
     app.quit()
     check("Quit asks AppKit to terminate; the stopping happens in should_terminate",
           ak.NSApplication.sharedApplication.return_value.terminate_.called
