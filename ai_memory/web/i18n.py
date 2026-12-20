@@ -165,6 +165,7 @@ CS = {
     "Start Ailurus Memory when I log in": "Spustit Ailurus Memory po p\u0159ihl\u00e1\u0161en\u00ed",
     "If the passphrase is not remembered in the Keychain, the app asks for it at every login.": "Pokud heslo nen\u00ed zapamatovan\u00e9 v Kl\u00ed\u010dence, aplikace se na n\u011bj p\u0159i ka\u017ed\u00e9m p\u0159ihl\u00e1\u0161en\u00ed zept\u00e1.",
     "Starting at login can be set up only when Ailurus Memory runs from the Applications folder. Move it there, open it from there and come back.": "Spou\u0161t\u011bn\u00ed po p\u0159ihl\u00e1\u0161en\u00ed jde nastavit, jen kdy\u017e Ailurus Memory b\u011b\u017e\u00ed ze slo\u017eky Aplikace. P\u0159esu\u0148te ji tam, otev\u0159ete ji odtud a vra\u0165te se.",
+    "The passphrase is remembered in the Keychain, and the application starts unattended.": "Heslo je zapamatovan\u00e9 v Kl\u00ed\u010dence a aplikace se spou\u0161t\u00ed bez dotazu.",
     "Download a copy": "St\u00e1hnout kopii",
     "Last export": "Posledn\u00ed export",
     "Last export failed": "Posledn\u00ed export selhal",

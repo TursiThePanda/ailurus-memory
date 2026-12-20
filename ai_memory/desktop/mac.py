@@ -125,7 +125,7 @@ class Watcher(threading.Thread):
             if not self.sup.running:
                 if not self.stopping.is_set():
                     self.call_main(lambda: self.on_state(
-                        "Stopped", f"The server stopped. See the logs in {cli.LOG_DIR}."))
+                        "Stopped", f"The server stopped. The logs are in {cli.LOG_DIR} (menu: Open log folder)."))
                 return
             time.sleep(self.interval)
 
@@ -350,11 +350,15 @@ class App:
 
     def remember(self) -> None:
         ok, detail = keystore.save(self.passphrase)
-        self.ui.message(NAME, f"Passphrase saved in the Keychain ({detail})." if ok
-                        else f"Could not save it: {detail}")
+        self.ui.message(NAME, "The passphrase is saved in your Keychain. From now on the "
+                        "app unlocks the memory by itself when it starts, and anything "
+                        "running as your user can read it back. \"Forget passphrase in "
+                        "Keychain\" undoes this." if ok
+                        else f"Could not save it in the Keychain: {detail}")
 
     def forget(self) -> None:
-        self.ui.message(NAME, "Removed from the Keychain." if keystore.forget()
+        self.ui.message(NAME, "The passphrase is removed from the Keychain. The app "
+                        "will ask for it at the next start." if keystore.forget()
                         else "Nothing to remove, or the Keychain refused.")
 
     def toggle_login(self) -> None:

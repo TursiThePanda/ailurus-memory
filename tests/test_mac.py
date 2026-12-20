@@ -199,6 +199,11 @@ def main():
     with mock.patch.object(keystore, "save", return_value=(True, "Keyring")) as sv:
         app.remember()
     check("Remember passphrase goes through keystore.save", sv.call_args.args == ("pw",))
+    check("...and the dialog names the Keychain, not a library backend",
+          "Keychain" in app.ui.messages[-1] and "Keyring" not in app.ui.messages[-1])
+    with mock.patch.object(keystore, "forget", return_value=True):
+        app.forget()
+    check("Forget says the app will ask next time", "ask for it" in app.ui.messages[-1])
     check("no Check for Updates item in a build without Sparkle", "update" not in app.bar.items)
 
     # ---- the log folder

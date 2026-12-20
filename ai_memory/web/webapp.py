@@ -1673,8 +1673,12 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
                                         'passphrase cannot be remembered here.'))}"
                  f" ({esc(backend)})</p>")
     elif remembered:
-        body += (f"<p class=ok>{esc(t('The passphrase is remembered in the OS credential '
-                                     'store, and the application starts unattended.'))}</p>"
+        remembered_text = (
+            t("The passphrase is remembered in the Keychain, and the application starts "
+              "unattended.") if sys.platform == "darwin" else
+            t("The passphrase is remembered in the OS credential store, and the "
+              "application starts unattended."))
+        body += (f"<p class=ok>{esc(remembered_text)}</p>"
                  f"<form method=post action='/settings/forget'>{csrf_field(request)}"
                  f"<button type=submit>{esc(t('Forget it and ask me again'))}</button></form>")
     else:
