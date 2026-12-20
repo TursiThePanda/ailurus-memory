@@ -395,6 +395,8 @@ class App:
         if not self.quitting:
             self.quitting = True
             self.watcher.stopping.set()
+            if self.bar:
+                self.bar.set_state("Stopping…")   # the wait below is silent otherwise
             threading.Thread(target=self._stop_then_reply, daemon=True,
                              name="stopper").start()
         return NSTerminateLater

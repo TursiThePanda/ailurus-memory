@@ -285,10 +285,28 @@ jobs:
   # Only for a tag. Holds the release certificate and the update key; runs no code from the
   # build (the DMG is only mounted and its app signed), and Sparkle's tools are fetched again
   # and checked against the pinned SHA-256.
+  #
+  # What this separation does NOT do: the app in the DMG contains whatever pip installed in
+  # macos-build (requirements.txt is not hash-pinned for macOS), and this job signs it with
+  # the release certificate. A poisoned PyPI package would therefore ship signed. What the
+  # separation does buy: such code cannot read the certificate, the update key or a writable
+  # token, and cannot change what is signed after the checksum comparison below. Pinning
+  # the macOS dependencies with hashes (as docker/requirements.lock does) would close the
+  # gap; it is not done here because it means a second lock file (PyInstaller, PyObjC and
+  # their dependencies) to keep current for one platform.
+  #
+  # `environment: macos-release` is a GitHub Environment. The name is all the code can do;
+  # the settings are David's, in the repository: Settings > Environments > macos-release >
+  # Deployment branches and tags > "Selected branches and tags" > add the tag rule `v*`.
+  # Move the three secrets (AILURUS_SIGN_P12, AILURUS_SIGN_P12_PASSWORD,
+  # SPARKLE_ED_PRIVATE_KEY) from repository secrets into that environment, so that only a
+  # run on a v* tag can read them. (GitHub creates the environment on first use; until the
+  # tag rule is set it is unrestricted and repository secrets still work.)
   macos-sign:
     needs: [version, macos-build]
     if: github.ref_type == 'tag'
     runs-on: macos-15
+    environment: macos-release
     timeout-minutes: 30
     permissions:
       contents: read

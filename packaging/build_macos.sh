@@ -31,7 +31,6 @@ SPARKLE_VERSION="2.10.1"
 SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
 SPARKLE_URL="https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
 SPARKLE_CACHE="${AILURUS_SPARKLE_CACHE:-dist/sparkle}"
-BUNDLE_ID="io.github.tursithepanda.ailurus-memory"
 OUT="dist/macos/$V"
 APP="$OUT/Ailurus Memory.app"
 
@@ -51,7 +50,7 @@ if [ -n "${AILURUS_SPARKLE_FEED_URL:-}" ] || [ -n "${AILURUS_SPARKLE_PUBLIC_KEY:
     echo "$SPARKLE_SHA256  $TAR" | shasum -a 256 -c - >/dev/null \
         || { echo "Sparkle archive $TAR does not match the pinned SHA-256"; exit 1; }
     if [ ! -d "$SPARKLE_CACHE/$SPARKLE_VERSION/Sparkle.framework" ]; then
-        rm -rf "$SPARKLE_CACHE/$SPARKLE_VERSION"; mkdir -p "$SPARKLE_CACHE/$SPARKLE_VERSION"
+        rm -rf "${SPARKLE_CACHE:?}/$SPARKLE_VERSION"; mkdir -p "$SPARKLE_CACHE/$SPARKLE_VERSION"
         tar -xf "$TAR" -C "$SPARKLE_CACHE/$SPARKLE_VERSION"
     fi
 fi

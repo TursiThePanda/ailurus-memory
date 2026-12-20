@@ -83,7 +83,7 @@ def wait_port_free(port: int, timeout: float = 20.0, poll: float = 0.1) -> bool:
     return True
 
 
-def stop_and_wait(sup, port: int, timeout: float = 20.0) -> bool:
+def stop_and_wait(sup, port: int, timeout: float = 10.0) -> bool:
     """Stop the server (both halves), then wait for the port. True if it is free.
     Runs on a worker thread: stopping can take seconds."""
     sup.stop()

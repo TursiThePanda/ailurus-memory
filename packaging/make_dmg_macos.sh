@@ -8,15 +8,15 @@
 # the image goes <output>.sha256, one line, the file name only.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."   # this script lives in packaging/
-ROOT="$PWD"
-
 APP="${1:?usage: make_dmg_macos.sh <Ailurus Memory.app> <output.dmg>}"
 DMG="${2:?usage: make_dmg_macos.sh <Ailurus Memory.app> <output.dmg>}"
+# Both paths are relative to the caller's directory: make them absolute BEFORE the cd.
+case "$DMG" in /*) ;; *) DMG="$PWD/$DMG" ;; esac
+case "$APP" in /*) ;; *) APP="$PWD/$APP" ;; esac
 [ -d "$APP/Contents/MacOS" ] || { echo "not an app bundle: $APP"; exit 1; }
-# The output path may be relative to the caller's directory, which we have just left.
-case "$DMG" in /*) ;; *) DMG="$OLDPWD/$DMG" ;; esac
-case "$APP" in /*) ;; *) APP="$OLDPWD/$APP" ;; esac
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."   # this script lives in packaging/
+ROOT="$PWD"
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ailurus-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
