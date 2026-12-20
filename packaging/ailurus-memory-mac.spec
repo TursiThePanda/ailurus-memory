@@ -10,6 +10,9 @@ neither. Keep the two lists in step.
 
 Environment (set by build_macos.sh):
     AILURUS_APP_VERSION   written to the bundle's version keys
+    AILURUS_SPARKLE_FEED_URL, AILURUS_SPARKLE_PUBLIC_KEY
+                          written to Info.plist (SUFeedURL, SUPublicEDKey) when both are set;
+                          the public key only, the private one never comes near this file
 """
 import os
 
@@ -69,6 +72,19 @@ exe = EXE(
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='ailurus-memory-trial')
 
+SPARKLE_PLIST = {}
+if os.environ.get('AILURUS_SPARKLE_FEED_URL') and os.environ.get('AILURUS_SPARKLE_PUBLIC_KEY'):
+    SPARKLE_PLIST = {
+        'SUFeedURL': os.environ['AILURUS_SPARKLE_FEED_URL'],
+        'SUPublicEDKey': os.environ['AILURUS_SPARKLE_PUBLIC_KEY'],
+        'SUEnableAutomaticChecks': False,     # only the menu item checks
+        'SUAutomaticallyUpdate': False,
+        'SUScheduledCheckInterval': 0,
+    }
+    if os.environ['AILURUS_SPARKLE_FEED_URL'].startswith(('http://127.0.0.1', 'http://localhost')):
+        # the trial's own update source on this Mac: plain http, allowed for the local network only
+        SPARKLE_PLIST['NSAppTransportSecurity'] = {'NSAllowsLocalNetworking': True}
+
 app = BUNDLE(
     coll,
     name=NAME + '.app',
@@ -82,5 +98,6 @@ app = BUNDLE(
         'LSUIElement': True,                  # menu bar only: no Dock icon, no app menu
         'LSMinimumSystemVersion': '13.0',
         'NSHighResolutionCapable': True,
+        **SPARKLE_PLIST,
     },
 )

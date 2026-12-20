@@ -25,11 +25,12 @@ from pathlib import Path
 
 from ai_memory import cli
 from ai_memory.core import keystore, paths
-from ai_memory.desktop import wizard
+from ai_memory.desktop import updater, wizard
 from ai_memory.desktop.tray import ICON, Supervisor
 
 NAME = "Ailurus Memory Trial"
 WRONG_TRIES = 3
+NSTerminateNow, NSTerminateLater = 1, 2     # NSApplicationTerminateReply
 
 
 # ------------------------------------------------------------------------- logic
@@ -225,6 +226,7 @@ def _target_class(ak):
     """One NSObject that receives every menu action. NSMenuItem holds its target
     WEAKLY, so the caller has to keep the instance. Built once: the Objective-C runtime
     refuses a second class of the same name."""
+    import objc
     if ak.NSObject in _TARGETS:
         return _TARGETS[ak.NSObject]
 
@@ -233,6 +235,12 @@ def _target_class(ak):
             fn = self.actions.get(int(sender.tag()))
             if fn:
                 fn()
+
+        @objc.signature(b"Q@:@")        # NSApplicationTerminateReply is an NSUInteger
+        def applicationShouldTerminate_(self, _app):
+            if self.on_should_terminate:
+                return self.on_should_terminate()
+            return NSTerminateNow
 
         def applicationWillTerminate_(self, _note):
             if self.on_terminate:
@@ -251,6 +259,7 @@ class MenuBar:
         self.target = _target_class(ak).alloc().init()
         self.target.actions = self.actions
         self.target.on_terminate = None
+        self.target.on_should_terminate = None
         self.menu = ak.NSMenu.alloc().init()
         self.menu.setAutoenablesItems_(False)
         self.add("title", f"{NAME} {version}", None)
@@ -325,6 +334,8 @@ class App:
         self.bar: MenuBar | None = None
         self.watcher: Watcher | None = None
         self.quitting = False
+        self.terminate_ok = False
+        self.updates = None         # Sparkle's controller, when this build has one
 
     # menu actions -------------------------------------------------------------
     def open_web(self) -> None:
@@ -343,9 +354,38 @@ class App:
         self.ui.message(NAME, "Removed from the Keychain." if keystore.forget()
                         else "Nothing to remove, or the Keychain refused.")
 
+    def check_updates(self) -> None:
+        if self.updates is not None:
+            updater.check_for_updates(self.updates)
+
     def quit(self) -> None:
-        self.stop_all()
         self.ak.NSApplication.sharedApplication().terminate_(None)
+
+    def should_terminate(self) -> int:
+        """Every way out (Quit, and Sparkle's "Install and Relaunch", which ends with
+        terminate:) passes here. The server is stopped and the port waited for BEFORE
+        the app may exit, so that whatever replaces the app finds the port free. The
+        wait is on a worker thread: AppKit is told "later" and answered from the main
+        thread when it is done."""
+        if self.terminate_ok or self.watcher is None:
+            return NSTerminateNow
+        if not self.quitting:
+            self.quitting = True
+            self.watcher.stopping.set()
+            threading.Thread(target=self._stop_then_reply, daemon=True,
+                             name="stopper").start()
+        return NSTerminateLater
+
+    def _stop_then_reply(self) -> None:
+        try:
+            if not updater.stop_and_wait(self.sup, cli.PORT):
+                cli.trace(f"mac: port {cli.PORT} still busy after stopping the server")
+        finally:
+            self.call_main(self._reply_terminate)
+
+    def _reply_terminate(self) -> None:
+        self.terminate_ok = True
+        self.ak.NSApplication.sharedApplication().replyToApplicationShouldTerminate_(True)
 
     def stop_all(self) -> None:
         if self.quitting:
@@ -368,11 +408,15 @@ class App:
         bar.add("web", "Open admin web", self.open_web)
         bar.add("logs", "Open log folder", self.open_logs)
         bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
+        if self.updates is not None:
+            bar.add("update", "Check for Updates\u2026", self.check_updates)
+            bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
         bar.add("remember", "Remember passphrase (test)", self.remember)
         bar.add("forget", "Forget remembered passphrase (test)", self.forget)
         bar.menu.addItem_(self.ak.NSMenuItem.separatorItem())
         bar.add("quit", "Quit (stops the memory)", self.quit)
         bar.target.on_terminate = self.stop_all
+        bar.target.on_should_terminate = self.should_terminate
 
     def run(self) -> int:
         ak = self.ak
@@ -382,7 +426,13 @@ class App:
         db = paths.db_path()
         cli.trace("mac: starting")
 
-        if cli.port_up(cli.PORT):
+        bundle = ak.NSBundle.mainBundle().bundlePath()
+        if bundle and str(bundle).endswith(".app"):
+            updater.clear_own_quarantine(Path(str(bundle)))
+        self.updates = updater.load(ak)
+        # An update relaunches the app a moment after the old one quit; the port may
+        # still be closing. Only a port that stays busy is somebody else's.
+        if not updater.wait_port_free(cli.PORT, 10.0):
             self.ui.message(NAME, f"Port {cli.PORT} on 127.0.0.1 is already in use, so "
                             "the server cannot start. Quit whatever uses it first.")
             return 1

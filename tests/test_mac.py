@@ -200,9 +200,79 @@ def main():
     with mock.patch.object(keystore, "save", return_value=(True, "Keyring")) as sv:
         app.remember()
     check("Remember passphrase goes through keystore.save", sv.call_args.args == ("pw",))
+    check("no Check for Updates item in a build without Sparkle", "update" not in app.bar.items)
     app.quit()
-    check("Quit stops the server and terminates the app",
-          app.sup.stopped and ak.NSApplication.sharedApplication.return_value.terminate_.called)
+    check("Quit asks AppKit to terminate; the stopping happens in should_terminate",
+          ak.NSApplication.sharedApplication.return_value.terminate_.called
+          and not app.sup.stopped)
+
+    # ---- leaving: stop the server first, the port free, only then "yes" to AppKit
+    check("without a running watcher termination is simply allowed",
+          app.should_terminate() == mac.NSTerminateNow)
+    app.watcher = mac.Watcher(app.sup, "pw", posted.append, lambda s, p: None, interval=0.01)
+    check("with a watcher AppKit is told 'later'", app.should_terminate() == mac.NSTerminateLater)
+    drain(posted, lambda: app.terminate_ok)
+    reply = ak.NSApplication.sharedApplication.return_value.replyToApplicationShouldTerminate_
+    check("the server was stopped, then the reply came from the main-thread queue",
+          app.sup.stopped and app.terminate_ok and reply.call_args.args == (True,))
+    check("a second request after that is allowed at once",
+          app.should_terminate() == mac.NSTerminateNow)
+
+    # the port really is free when stop_and_wait returns (a listener standing in for the
+    # server process; Supervisor.stop is the real one)
+    from ai_memory import cli
+    from ai_memory.desktop import updater
+    from ai_memory.desktop.tray import Supervisor
+    probe = subprocess.Popen([sys.executable, "-c",
+        "import socket,sys,time\ns=socket.socket();s.bind(('127.0.0.1',0));s.listen()\n"
+        "print(s.getsockname()[1],flush=True)\ntime.sleep(60)"],
+        stdout=subprocess.PIPE, text=True)
+    port = int(probe.stdout.readline())
+    sup = Supervisor()
+    sup.procs = [("probe", probe)]
+    check("the stand-in server is listening", cli.port_up(port))
+    check("stop_and_wait: the port is free when it returns",
+          updater.stop_and_wait(sup, port, timeout=10) and not cli.port_up(port)
+          and probe.poll() is not None)
+    holder = __import__("socket").socket()
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    busy = holder.getsockname()[1]
+    check("wait_port_free gives up (False) on a port that stays busy",
+          updater.wait_port_free(busy, timeout=0.5) is False)
+    holder.close()
+    check("...and says True once it is closed", updater.wait_port_free(busy, timeout=2))
+
+    # ---- Sparkle: absent or unconfigured means no updater, never an error
+    check("no Sparkle.framework in the bundle: no updater",
+          updater.load(mock.MagicMock(**{"NSBundle.mainBundle.return_value."
+                                         "privateFrameworksPath.return_value": tempfile.mkdtemp()}))
+          is None)
+    fw = Path(tempfile.mkdtemp())
+    (fw / "Sparkle.framework").mkdir()
+    fake = mock.MagicMock()
+    fake.NSBundle.mainBundle.return_value.privateFrameworksPath.return_value = str(fw)
+    fake.NSBundle.mainBundle.return_value.objectForInfoDictionaryKey_.return_value = None
+    check("framework present but no SUFeedURL/SUPublicEDKey: no updater", updater.load(fake) is None)
+
+    # ---- quarantine: removed from a normal copy, left on a translocated one
+    qdir = Path(tempfile.mkdtemp()) / "X.app"
+    (qdir / "Contents").mkdir(parents=True)
+    inner = qdir / "Contents" / "f"
+    inner.write_text("x")
+    for f in (qdir, inner):
+        subprocess.run(["xattr", "-w", updater.QUARANTINE, "0083;00000000;Safari;", str(f)], check=True)
+    check("clear_own_quarantine removes the mark from the bundle and what is in it",
+          updater.clear_own_quarantine(qdir) is True
+          and subprocess.run(["xattr", "-p", updater.QUARANTINE, str(inner)],
+                             capture_output=True).returncode != 0)
+    check("...and finds nothing to do the second time", updater.clear_own_quarantine(qdir) is False)
+    tl = Path(tempfile.mkdtemp()) / "AppTranslocation" / "X.app"
+    tl.mkdir(parents=True)
+    subprocess.run(["xattr", "-w", updater.QUARANTINE, "0083;00000000;Safari;", str(tl)], check=True)
+    check("a translocated copy is left alone", updater.clear_own_quarantine(tl) is False
+          and subprocess.run(["xattr", "-p", updater.QUARANTINE, str(tl)],
+                             capture_output=True).returncode == 0)
 
     # ---- the selector wiring, with the real objc
     real = type("Real", (), {"NSObject": AppKit.NSObject})()
@@ -220,6 +290,12 @@ def main():
     target.applicationWillTerminate_(None)
     check("a real NSMenuItem has the perform: selector and our target; the actions run",
           item.action() == "perform:" and item.target() is target and fired == ["hit", "bye"])
+    target.on_should_terminate = lambda: mac.NSTerminateLater
+    check("applicationShouldTerminate: returns the reply AppKit expects",
+          target.applicationShouldTerminate_(None) == 2
+          and mac._target_class(real).applicationShouldTerminate_.selector
+          == b"applicationShouldTerminate:"
+          and mac._target_class(real).applicationShouldTerminate_.signature.startswith(b"Q"))
     check("the delegate method is a real selector",
           mac._target_class(real).applicationWillTerminate_.selector == b"applicationWillTerminate:")
 
