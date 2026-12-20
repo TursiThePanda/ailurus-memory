@@ -58,7 +58,7 @@ fi
 # The app icon. Assets.car + AiMemory.icns are committed in packaging/icon/build/; they are
 # compiled again only where actool understands .icon (Xcode 26), else the committed ones are used.
 ICONDIR=packaging/icon/build
-XCODE_VER="$(xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9]*\).*/\1/p')"
+XCODE_VER="$(xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9]*\).*/\1/p' || true)"   # no Xcode or CLT only: not fatal
 if [ "${XCODE_VER:-0}" -ge 26 ]; then
     ./packaging/icon/build_icon.sh
 else
