@@ -150,7 +150,8 @@ SH
 Trying an update of Ailurus Memory $OLD -> $NEW (local only, throw-away key).
 
 1. Open $(dmg_name "$OLD") and copy "Ailurus Memory" to /Applications. (The certificate is
-   self-made: the first launch needs "Open" from the context menu, see "First launch.txt".)
+   self-made: if macOS refuses the first launch, use System Settings > Privacy & Security >
+   "Open Anyway", see "First launch.txt".)
 2. In Terminal:  sh serve.sh      (leave it running)
 3. Start Ailurus Memory, unlock it so that its server runs, choose "Check for Updates...",
    install $NEW.
