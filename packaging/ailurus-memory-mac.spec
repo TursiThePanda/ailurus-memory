@@ -26,10 +26,10 @@ DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory'
 DATAS += [(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar', f),
            os.path.join('ai_memory', 'assets', 'menubar'))
           for f in sorted(os.listdir(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar')))]
-# the app icon, made by packaging/icon/build_icon.sh (build_macos.sh runs it when missing)
+# the app icon, made by packaging/icon/build_icon.sh (committed; build_macos.sh refreshes it with Xcode 26)
 ICNS = os.path.join(SPECPATH, 'icon', 'build', 'AiMemory.icns')
 if not os.path.exists(ICNS):
-    raise SystemExit('missing ' + ICNS + ': run packaging/icon/build_icon.sh first')
+    raise SystemExit('missing ' + ICNS + ': run packaging/icon/build_icon.sh on a Mac with Xcode 26')
 HIDDEN = [
     'ai_memory.server.app', 'ai_memory.server.server', 'ai_memory.server.tls',
     'ai_memory.web.webapp',

@@ -55,9 +55,18 @@ if [ -n "${AILURUS_SPARKLE_FEED_URL:-}" ] || [ -n "${AILURUS_SPARKLE_PUBLIC_KEY:
     fi
 fi
 
-# The app icon (needs Xcode's actool; made once, kept in packaging/icon/build/).
-[ -f packaging/icon/build/Assets.car ] && [ -f packaging/icon/build/AiMemory.icns ] \
-    || ./packaging/icon/build_icon.sh
+# The app icon. Assets.car + AiMemory.icns are committed in packaging/icon/build/; they are
+# compiled again only where actool understands .icon (Xcode 26), else the committed ones are used.
+ICONDIR=packaging/icon/build
+XCODE_VER="$(xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9]*\).*/\1/p')"
+if [ "${XCODE_VER:-0}" -ge 26 ]; then
+    ./packaging/icon/build_icon.sh
+else
+    echo "Xcode ${XCODE_VER:-not found} cannot compile .icon (needs 26): using the committed $ICONDIR"
+fi
+[ -f "$ICONDIR/Assets.car" ] && [ -f "$ICONDIR/AiMemory.icns" ] || {
+    echo "$ICONDIR/Assets.car or AiMemory.icns is missing and Xcode 26 is needed to make them:"
+    echo "run packaging/icon/build_icon.sh on a Mac with Xcode 26 and commit the result"; exit 1; }
 
 rm -rf "$OUT" "build/macos-$V"
 AILURUS_APP_VERSION="$V" "$PY" -m PyInstaller --noconfirm --clean \

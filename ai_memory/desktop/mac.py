@@ -321,7 +321,8 @@ class MenuBar:
 
     def set_state(self, state: str) -> None:
         self.items["state"].setTitle_(state)
-        self.set_icon(STATE_ICON.get(state, "locked"))
+        if state != "Stopping…":     # transient: keep the last icon rather than show the padlock
+            self.set_icon(STATE_ICON.get(state, "locked"))
         self.item.button().setToolTip_(f"{NAME}: {state}")
 
 
