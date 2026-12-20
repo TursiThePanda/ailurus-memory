@@ -6,6 +6,11 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Added
+- **macOS: start at login.** A switch in the menu-bar menu and in Settings → Autostart
+  (off by default) writes a LaunchAgent in `~/Library/LaunchAgents`, and only when the
+  app runs from Applications. The menu also opens the log folder.
+
 ### Fixed
 - **The admin web shows every stored time in local time.** The record page printed
   `created` as a raw UTC timestamp (`2026-12-11T13:53`) right next to `last … at` in
