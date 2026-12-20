@@ -55,11 +55,20 @@ if [ -n "${AILURUS_SPARKLE_FEED_URL:-}" ] || [ -n "${AILURUS_SPARKLE_PUBLIC_KEY:
     fi
 fi
 
+# The app icon (needs Xcode's actool; made once, kept in packaging/icon/build/).
+[ -f packaging/icon/build/Assets.car ] && [ -f packaging/icon/build/AiMemory.icns ] \
+    || ./packaging/icon/build_icon.sh
+
 rm -rf "$OUT" "build/macos-$V"
 AILURUS_APP_VERSION="$V" "$PY" -m PyInstaller --noconfirm --clean \
     --distpath "$OUT" --workpath "build/macos-$V" packaging/ailurus-memory-mac.spec
 [ -d "$APP" ] || { echo "PyInstaller produced no $APP"; exit 1; }
 rm -rf "$OUT/ailurus-memory"      # the plain folder COLLECT leaves next to the .app
+# Assets.car (the macOS 26 icon with its dark/tinted/clear looks) before signing: the
+# seal must cover it. The spec already put AiMemory.icns in Resources.
+mkdir -p "$APP/Contents/Resources"
+cp packaging/icon/build/Assets.car "$APP/Contents/Resources/Assets.car"
+[ -f "$APP/Contents/Resources/AiMemory.icns" ] || { echo "AiMemory.icns missing from the app"; exit 1; }
 if [ "$WITH_SPARKLE" = 1 ]; then
     # ditto keeps the framework's symlinks (Versions/Current, ...), which cp -R would not.
     ditto "$SPARKLE_CACHE/$SPARKLE_VERSION/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"

@@ -26,9 +26,14 @@ from pathlib import Path
 from ai_memory import cli
 from ai_memory.core import keystore, launchagent, paths
 from ai_memory.desktop import updater, wizard
-from ai_memory.desktop.tray import ICON, Supervisor
+from ai_memory.desktop.tray import Supervisor
 
 NAME = "Ailurus Memory"
+MENUBAR_DIR = Path(__file__).resolve().parents[1] / "assets" / "menubar"
+MENUBAR_SIZE = (21, 18)         # points; the @2x files are twice that in pixels
+# Menu-bar picture by state, told apart by shape: rest = running, locked = padlock
+# (not up yet), error = triangle.
+STATE_ICON = {"Running": "rest", "Stopped": "error"}
 WRONG_TRIES = 3
 NSTerminateNow, NSTerminateLater = 1, 2     # NSApplicationTerminateReply
 
@@ -256,6 +261,7 @@ class MenuBar:
         self.ak = ak
         self.actions: dict[int, object] = {}
         self.items: dict[str, object] = {}
+        self.icons: dict[str, object] = {}
         self.target = _target_class(ak).alloc().init()
         self.target.actions = self.actions
         self.target.on_terminate = None
@@ -284,21 +290,38 @@ class MenuBar:
         self.items[key] = mi
         return mi
 
-    def set_icon(self) -> None:
-        ak, button = self.ak, self.item.button()
+    def set_icon(self, state: str = "locked") -> None:
+        """A template image (black with alpha): macOS recolours it for the light and dark
+        bar and for the highlighted item."""
+        button = self.item.button()
         try:
-            img = ak.NSImage.alloc().initWithContentsOfFile_(str(ICON))
-            img.setSize_((18, 18))
-            button.setImage_(img)
+            button.setImage_(self.template(state))
+            button.setTitle_("")
         except Exception:
+            button.setImage_(None)
             button.setTitle_("AM")          # a missing icon is not a reason not to start
         button.setToolTip_(NAME)
+
+    def template(self, state: str):
+        img = self.icons.get(state)
+        if img is None:
+            ak, base = self.ak, str(MENUBAR_DIR / f"menubar-{state}Template")
+            img = ak.NSImage.alloc().initWithContentsOfFile_(base + ".png")
+            img.setSize_(MENUBAR_SIZE)
+            hi = ak.NSImageRep.imageRepWithContentsOfFile_(base + "@2x.png")
+            if hi is not None:
+                hi.setSize_(MENUBAR_SIZE)
+                img.addRepresentation_(hi)
+            img.setTemplate_(True)
+            self.icons[state] = img
+        return img
 
     def set_checked(self, key: str, on: bool) -> None:
         self.items[key].setState_(1 if on else 0)      # NSControlStateValueOn / Off
 
     def set_state(self, state: str) -> None:
         self.items["state"].setTitle_(state)
+        self.set_icon(STATE_ICON.get(state, "locked"))
         self.item.button().setToolTip_(f"{NAME}: {state}")
 
 
