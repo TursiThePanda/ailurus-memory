@@ -20,8 +20,8 @@
 # checks that. On the Mac: open the old DMG, copy the app to /Applications, run serve.sh,
 # start the app (the server runs), choose "Check for Updates..." and install 0.0.2. The app
 # must stop its server, let go of port 8080, be replaced and come up again as 0.0.2 -- by
-# itself when the passphrase is in the Keychain ("Remember passphrase in Keychain"), after
-# asking for it otherwise.
+# itself when the passphrase is in the Keychain ("Remember passphrase in Keychain"; macOS asks
+# once whether the new version may use it), after asking for it otherwise.
 #
 # Environment:
 #   AILURUS_SIGN_IDENTITY, AILURUS_SIGN_KEYCHAIN   as for build_macos.sh (unset: ad hoc)
@@ -156,7 +156,8 @@ Trying an update of Ailurus Memory $OLD -> $NEW (local only, throw-away key).
 3. Start Ailurus Memory, unlock it so that its server runs, choose "Check for Updates...",
    install $NEW.
 4. Expected: the menu shows "Stopping..." for a moment, the app comes back as $NEW (by
-   itself when the passphrase is in the Keychain, after asking for it otherwise) and
+   itself when the passphrase is in the Keychain and you answer the macOS question with
+   "Always Allow", after asking for it otherwise) and
    http://127.0.0.1:8080 answers again.
 5. Ctrl-C the server; delete the app if you do not want $NEW.
 

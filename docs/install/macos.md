@@ -94,6 +94,11 @@ see [Connect an agent](../../README.md#connect-an-agent). The URL is
 If there is a newer version, Sparkle downloads it, checks its signature against the key
 inside the app, and replaces the app. The app never checks by itself.
 
+If you saved the passphrase in the Keychain, macOS asks once after every update whether
+Ailurus Memory may use it. Choose **Always Allow**. The app is signed with our own
+certificate and not with a paid Apple one, so macOS does not carry the permission over to
+the new version.
+
 ## 7. Removing it
 
 Quit the app from the menu, drag **Ailurus Memory** from Applications to the Bin. That

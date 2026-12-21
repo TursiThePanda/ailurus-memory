@@ -3,9 +3,18 @@
 The macOS app is signed with one self-made certificate, **"Ailurus Memory Signing"**, kept
 by the maintainer. It is not a paid Apple Developer ID and does not make the app
 notarised. What it buys: every version carries the same *designated requirement* (it
-names the certificate), so macOS and Sparkle treat 0.0.1 and 0.0.2 as the same program.
-An ad-hoc signature has no such identity: each build is a new program to macOS, and the
-Keychain asks for access again after every update.
+names the certificate), so a check against that requirement accepts 0.0.2 as the program
+0.0.1 was. An ad-hoc signature has no such identity, its requirement is the hash of one build.
+
+What it does **not** buy: a passphrase saved in the Keychain still brings up one macOS
+question after every update. Tried on macOS 27 on 2026-12-20: 0.0.1 and 0.0.2, both signed
+with one self-made certificate and carrying the same designated requirement, and macOS
+asked again after the update. The cause is in Apple's source
+([securityd/src/clientid.cpp](https://github.com/apple-oss-distributions/Security/blob/3dab46a11f45f2ffdbd70e2127cc5a8ce4a1f222/securityd/src/clientid.cpp),
+`partitionIdForProcess`): besides the requirement, a Keychain item remembers a *partition*,
+and that is `teamid:<team>` only for a program signed with a certificate issued by Apple.
+Any other signed program gets `cdhash:<hash of this build>`, so each version is a new one.
+The user answers with **Always Allow** once per update.
 
 Nobody but the maintainer needs this page. The build works without a certificate (ad hoc).
 
@@ -65,9 +74,8 @@ export AILURUS_SIGN_IDENTITY="Ailurus Memory Signing"     # the name in the Keyc
 
 `./packaging/try_update_macos.sh build` builds 0.0.1 and 0.0.2 with the identity above,
 checks that both carry the same designated requirement, and makes the package (old DMG,
-update source, `serve.sh`, `README.txt`). Run it once with the identity and once without
-it (ad hoc) to see the difference: after the update, with the certificate the Keychain
-must not ask for access again; ad hoc it does.
+update source, `serve.sh`, `README.txt`). After the update expect one Keychain question
+if the passphrase is saved there (see the top of this page); **Always Allow** answers it.
 
 ## Nested libraries (PyInstaller) and the identity
 
@@ -80,8 +88,6 @@ libraries and the app share a signer. With a certificate the differences are onl
 the key prompt above, `--timestamp=none` (a self-made certificate cannot be time-stamped
 by Apple), and the form of the designated requirement.
 
-This was reasoned from the script and Apple's documentation; it has not been run with a
-real certificate by the agent that wrote it (no certificate, by design). The first
-`try_update_macos.sh build` with the identity is the test: its requirement check and
-`codesign --verify --deep --strict` at the end of `sign_macos.sh` fail loudly if a nested
-file is wrong.
+`try_update_macos.sh build` ran with a self-made certificate on 2026-12-20 (macOS 27):
+80 files and the bundle were signed, both apps passed `codesign --verify --deep --strict`
+and carried the same requirement, and the update from 0.0.1 to 0.0.2 worked.
