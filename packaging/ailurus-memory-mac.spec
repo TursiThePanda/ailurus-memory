@@ -23,6 +23,13 @@ BUNDLE_ID = 'io.github.tursithepanda.ailurus-memory'
 
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
          for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg')]
+DATAS += [(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar', f),
+           os.path.join('ai_memory', 'assets', 'menubar'))
+          for f in sorted(os.listdir(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar')))]
+# the app icon, made by packaging/icon/build_icon.sh (committed; build_macos.sh refreshes it with Xcode 26)
+ICNS = os.path.join(SPECPATH, 'icon', 'build', 'AiMemory.icns')
+if not os.path.exists(ICNS):
+    raise SystemExit('missing ' + ICNS + ': run packaging/icon/build_icon.sh on a Mac with Xcode 26')
 HIDDEN = [
     'ai_memory.server.app', 'ai_memory.server.server', 'ai_memory.server.tls',
     'ai_memory.web.webapp',
@@ -88,11 +95,14 @@ if os.environ.get('AILURUS_SPARKLE_FEED_URL') and os.environ.get('AILURUS_SPARKL
 app = BUNDLE(
     coll,
     name=NAME + '.app',
+    icon=ICNS,                    # copied to Resources
     bundle_identifier=BUNDLE_ID,
     version=VERSION,
     info_plist={
         'CFBundleName': NAME,
         'CFBundleDisplayName': NAME,
+        'CFBundleIconFile': 'AiMemory.icns',   # macOS 13-15
+        'CFBundleIconName': 'AiMemory',        # the icon in Assets.car, macOS 26 and later
         'CFBundleShortVersionString': VERSION,
         'CFBundleVersion': VERSION,
         'LSUIElement': True,                  # menu bar only: no Dock icon, no app menu

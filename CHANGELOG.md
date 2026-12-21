@@ -7,6 +7,10 @@ private repository; their entries are summaries of its history.
 ## [Unreleased]
 
 ### Added
+- **macOS: a permanent signing certificate.** [docs/development/macos-signing.md](docs/development/macos-signing.md)
+  tells how to make the self-signed code-signing certificate and put it into the release
+  secrets; `build_macos.sh` signs with `AILURUS_SIGN_IDENTITY` (ad hoc without it), so
+  that updates stay the same program to macOS.
 - **macOS: documentation.** [docs/install/macos.md](docs/install/macos.md) covers the
   disk image, the first start (*Privacy & Security* → *Open Anyway*), the menu bar,
   updates and removal; the README and the user guide link to it. Apple Silicon only,

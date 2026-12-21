@@ -6,6 +6,10 @@ data/
 # PyInstaller output. The .spec IS committed -- it is source; dist/ and build/ are not.
 build/
 dist/
+# ...except the compiled app icon (packaging/icon/build_icon.sh), see build_macos.sh
+!packaging/icon/build/
+packaging/icon/build/prev/
+packaging/icon/build/partial.plist
 
 # Runtime state moved into the per-platform data dir in the cross-platform work
 # (paths.py), so the old in-repo pid/log files no longer exist. Kept here briefly so a

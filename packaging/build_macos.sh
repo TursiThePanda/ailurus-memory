@@ -55,11 +55,29 @@ if [ -n "${AILURUS_SPARKLE_FEED_URL:-}" ] || [ -n "${AILURUS_SPARKLE_PUBLIC_KEY:
     fi
 fi
 
+# The app icon. Assets.car + AiMemory.icns are committed in packaging/icon/build/; they are
+# compiled again only where actool understands .icon (Xcode 26), else the committed ones are used.
+ICONDIR=packaging/icon/build
+XCODE_VER="$(xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9]*\).*/\1/p' || true)"   # no Xcode or CLT only: not fatal
+if [ "${XCODE_VER:-0}" -ge 26 ]; then
+    ./packaging/icon/build_icon.sh
+else
+    echo "Xcode ${XCODE_VER:-not found} cannot compile .icon (needs 26): using the committed $ICONDIR"
+fi
+[ -f "$ICONDIR/Assets.car" ] && [ -f "$ICONDIR/AiMemory.icns" ] || {
+    echo "$ICONDIR/Assets.car or AiMemory.icns is missing and Xcode 26 is needed to make them:"
+    echo "run packaging/icon/build_icon.sh on a Mac with Xcode 26 and commit the result"; exit 1; }
+
 rm -rf "$OUT" "build/macos-$V"
 AILURUS_APP_VERSION="$V" "$PY" -m PyInstaller --noconfirm --clean \
     --distpath "$OUT" --workpath "build/macos-$V" packaging/ailurus-memory-mac.spec
 [ -d "$APP" ] || { echo "PyInstaller produced no $APP"; exit 1; }
 rm -rf "$OUT/ailurus-memory"      # the plain folder COLLECT leaves next to the .app
+# Assets.car (the macOS 26 icon with its dark/tinted/clear looks) before signing: the
+# seal must cover it. The spec already put AiMemory.icns in Resources.
+mkdir -p "$APP/Contents/Resources"
+cp packaging/icon/build/Assets.car "$APP/Contents/Resources/Assets.car"
+[ -f "$APP/Contents/Resources/AiMemory.icns" ] || { echo "AiMemory.icns missing from the app"; exit 1; }
 if [ "$WITH_SPARKLE" = 1 ]; then
     # ditto keeps the framework's symlinks (Versions/Current, ...), which cp -R would not.
     ditto "$SPARKLE_CACHE/$SPARKLE_VERSION/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
