@@ -49,8 +49,9 @@ macOS refuses. This is expected, and it happens once.
 macOS shows the button only for about an hour after a blocked attempt. If it is gone,
 open the app once more and look again.
 
-Updates installed from the menu do not ask again: they are signed with the same
-certificate.
+Updates installed from the menu do not need **Open Anyway** again. If you saved the
+passphrase in the Keychain, macOS has one other question after an update, see
+[Updates](#6-updates).
 
 If you prefer Terminal, this removes the mark that makes macOS check the app, which is
 what the button does:

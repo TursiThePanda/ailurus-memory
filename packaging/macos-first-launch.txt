@@ -8,7 +8,8 @@ Ailurus Memory: first launch
      - open System Settings > Privacy & Security,
      - scroll down to "Ailurus Memory was blocked..." and click "Open Anyway",
      - confirm with your password or Touch ID.
-   This is needed only once. Updates install without asking again.
+   This is needed only once, not after updates. After an update macOS may ask
+   once whether Ailurus Memory may use the Keychain: choose "Always Allow".
 
 3. Ailurus Memory lives in the menu bar. Its menu has "Check for Updates...".
 

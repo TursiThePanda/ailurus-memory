@@ -13,7 +13,7 @@ asked again after the update. The cause is in Apple's source
 ([securityd/src/clientid.cpp](https://github.com/apple-oss-distributions/Security/blob/3dab46a11f45f2ffdbd70e2127cc5a8ce4a1f222/securityd/src/clientid.cpp),
 `partitionIdForProcess`): besides the requirement, a Keychain item remembers a *partition*,
 and that is `teamid:<team>` only for a program signed with a certificate issued by Apple.
-Any other signed program gets `cdhash:<hash of this build>`, so each version is a new one.
+Any other third-party program that is signed gets `cdhash:<hash of this build>`, so each version is a new one.
 The user answers with **Always Allow** once per update.
 
 Nobody but the maintainer needs this page. The build works without a certificate (ad hoc).
