@@ -26,6 +26,11 @@ hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DMG_IN" >/dev/null
 ditto "$MNT/Ailurus Memory.app" "$WORK/app/Ailurus Memory.app"
 hdiutil detach "$MNT" >/dev/null
 MNT=""
+# The swap would hide a build that carries a wrong key until the release itself, so the key
+# from the build is checked first, against the repository's.
+[ "$(plutil -extract SUPublicEDKey raw "$WORK/app/Ailurus Memory.app/Contents/Info.plist")" \
+    = "$(tr -d '[:space:]' < "$ROOT/packaging/sparkle-public-key.txt")" ] \
+    || { echo "::error::the built app carries another update key than packaging/sparkle-public-key.txt"; exit 1; }
 plutil -replace SUPublicEDKey -string "$(tr -d '[:space:]' < "$PUB")" \
     "$WORK/app/Ailurus Memory.app/Contents/Info.plist"
 "$ROOT/packaging/make_dmg_macos.sh" "$WORK/app/Ailurus Memory.app" "$DMG_OUT"

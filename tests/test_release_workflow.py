@@ -126,6 +126,10 @@ def main():
           "rekey_dmg_trial_macos.sh" in trial and "SUPublicEDKey" not in sign_job + trial
           and "-replace" not in sign_sh + appcast_sh and "AILURUS_PUBLIC_KEY_FILE" in trial
           and "rekeyed.dmg" in trial)
+    rekey_sh = (HERE / "packaging" / "rekey_dmg_trial_macos.sh").read_text(encoding="utf-8")
+    check("the trial checks the built app's own update key before it swaps it",
+          0 < rekey_sh.find("-extract SUPublicEDKey") < rekey_sh.find("-replace SUPublicEDKey")
+          and "packaging/sparkle-public-key.txt" in rekey_sh)
     check("the feed script keeps and shows generate_appcast's output",
           "generate_appcast.log" in appcast_sh and 'cat "$work/generate_appcast.log"' in appcast_sh)
     check("the trial uploads nothing and publishes nothing",
