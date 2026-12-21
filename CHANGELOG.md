@@ -4,7 +4,7 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
-## [Unreleased]
+## [1.9.0] — 2026-12-21
 
 ### Added
 - **macOS: a permanent signing certificate.** [docs/development/macos-signing.md](docs/development/macos-signing.md)
@@ -19,7 +19,8 @@ private repository; their entries are summaries of its history.
 - **macOS: release build.** The release workflow builds the app on a macOS runner, runs the
   whole test suite there, signs it with the release certificate in a separate job, and
   attaches `ailurus-memory-<version>-macos.dmg` (listed in `SHA256SUMS`) and Sparkle's
-  `appcast.xml` to the release.
+  `appcast.xml` to the release. The release stops when the update
+  signature does not belong to the public key built into the app.
 - **macOS: start at login.** A switch in the menu-bar menu and in Settings → Autostart
   (off by default) writes a LaunchAgent in `~/Library/LaunchAgents`, and only when the
   app runs from Applications. The menu also opens the log folder.
