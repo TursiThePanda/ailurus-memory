@@ -334,6 +334,7 @@ jobs:
           P12: ${{ secrets.AILURUS_SIGN_P12 }}
           P12_PASSWORD: ${{ secrets.AILURUS_SIGN_P12_PASSWORD }}
         run: |
+          # (the password reaches import_signing_cert.sh through the environment)
           if [ -z "$P12" ] || [ -z "$P12_PASSWORD" ]; then
             echo "::error::secrets AILURUS_SIGN_P12 and AILURUS_SIGN_P12_PASSWORD are not set"; exit 1
           fi
@@ -343,7 +344,8 @@ jobs:
           security create-keychain -p "$kcpw" "$kc"
           security set-keychain-settings -lut 3600 "$kc"
           security unlock-keychain -p "$kcpw" "$kc"
-          security import "$RUNNER_TEMP/sign.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          # says which secret is wrong (password or file) instead of leaving security's error
+          ./packaging/import_signing_cert.sh "$kc" "$RUNNER_TEMP/sign.p12" || { rm -f "$RUNNER_TEMP/sign.p12"; exit 1; }
           rm -f "$RUNNER_TEMP/sign.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpw" "$kc" >/dev/null
           # the one identity in the throwaway keychain, by its SHA-1 fingerprint
@@ -407,6 +409,11 @@ jobs:
             || { echo "::error::the appcast does not point at this release's DMG"; exit 1; }
           grep -q "<sparkle:version>$V</sparkle:version>" build/appcast.xml \
             || { echo "::error::the appcast does not name version $V"; exit 1; }
+          # The feed's signature must verify, over this DMG, for the public key in the
+          # repository -- the one inside the app. A secret holding any other key would
+          # still produce a signature, and every installed app would refuse the update.
+          python3 packaging/verify_update_signature.py build/appcast.xml \
+            "build/ailurus-memory-$V-macos.dmg" packaging/sparkle-public-key.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

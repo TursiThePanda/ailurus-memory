@@ -85,8 +85,23 @@ def main():
     check("the on: block still has the tag trigger and the manual trial",
           "tags: ['v*']" in code and "workflow_dispatch:" in code)
 
+    # ---- the update key gate
+    sign_job = j["macos-sign"]
+    feed_step = sign_job.split("- name: Signed update feed", 1)[1].split("\n      - ", 1)[0]
+    check("the feed step verifies the signature against the repository's public key",
+          "packaging/verify_update_signature.py build/appcast.xml" in feed_step
+          and "packaging/sparkle-public-key.txt" in feed_step)
+    check("the verification comes after generate_appcast",
+          feed_step.index("generate_appcast") < feed_step.index("verify_update_signature.py"))
+    check("the verification runs before anything is uploaded",
+          sign_job.index("verify_update_signature.py") < sign_job.index("actions/upload-artifact"))
+    check("the feed step does not rely on sign_update --verify (it derives the key from the private one)",
+          "sign_update" not in code)
+    check("the certificate import goes through import_signing_cert.sh",
+          "./packaging/import_signing_cert.sh" in sign_job and "security import" not in sign_job)
+
     # ---- the files the workflow calls
-    for f in ("build_macos.sh", "sign_macos.sh", "make_dmg_macos.sh"):
+    for f in ("build_macos.sh", "sign_macos.sh", "make_dmg_macos.sh", "import_signing_cert.sh"):
         p = HERE / "packaging" / f
         check(f"{f} exists and is executable", p.is_file() and os.access(p, os.X_OK))
         r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
