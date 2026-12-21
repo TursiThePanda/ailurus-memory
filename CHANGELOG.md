@@ -4,6 +4,35 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [1.9.1] — 2026-12-21
+
+Version 1.9.0 was published as a container image only: its macOS build failed at the
+signature, so the release has no downloads. **1.9.1 is the first release with the
+installer, the portable archives and the macOS disk image** (the 1.9.0 changes below
+apply to it as well). The program itself is unchanged.
+
+### Added
+- **Ailurus Memory for macOS** (first available here; announced in 1.9.0). A menu-bar app
+  in a disk image (`ailurus-memory-<version>-macos.dmg`, Apple Silicon, macOS 13 or newer),
+  signed with a permanent self-made certificate so that every version carries the same
+  designated requirement, with updates through Sparkle (`appcast.xml`) and an optional start
+  at login. See [docs/install/macos.md](docs/install/macos.md).
+
+### Fixed
+- **macOS: the release signature.** The temporary keychain that holds the release
+  certificate was not in the keychain search list, so `codesign` could not find the
+  identity ("The specified item could not be found in the keychain"). It is now put first in
+  the list for the time of the signing, and the list is put back exactly as it was
+  afterwards, also after an error.
+
+### Changed
+- **macOS: the signing is a script, and a trial run runs it.** The release workflow's
+  signing and the update feed moved from workflow steps into `packaging/sign_release_macos.sh`
+  and `packaging/make_appcast_macos.sh`; a failure names the step it happened in. A manual
+  run of the workflow now signs the app with the same script, using a throw-away certificate
+  of the same name made in the job, and checks the update feed with a throw-away key. It has
+  no access to any secret and publishes and keeps nothing.
+
 ## [1.9.0] — 2026-12-21
 
 ### Added

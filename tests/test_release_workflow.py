@@ -38,7 +38,7 @@ def main():
     j = jobs(code)
 
     check("the jobs are there",
-          set(j) == {"version", "windows", "linux", "macos-build", "macos-sign", "release"},
+          set(j) == {"version", "windows", "linux", "macos-build", "macos-sign", "macos-trial", "release"},
           str(sorted(j)))
 
     # ---- pins
@@ -87,21 +87,52 @@ def main():
 
     # ---- the update key gate
     sign_job = j["macos-sign"]
+    trial = j["macos-trial"]
+    pk = HERE / "packaging"
+    sign_sh = (pk / "sign_release_macos.sh").read_text(encoding="utf-8")
+    appcast_sh = (pk / "make_appcast_macos.sh").read_text(encoding="utf-8")
     feed_step = sign_job.split("- name: Signed update feed", 1)[1].split("\n      - ", 1)[0]
-    check("the feed step verifies the signature against the repository's public key",
-          "packaging/verify_update_signature.py build/appcast.xml" in feed_step
-          and "packaging/sparkle-public-key.txt" in feed_step)
-    check("the verification comes after generate_appcast",
-          feed_step.index("generate_appcast") < feed_step.index("verify_update_signature.py"))
-    check("the verification runs before anything is uploaded",
-          sign_job.index("verify_update_signature.py") < sign_job.index("actions/upload-artifact"))
-    check("the feed step does not rely on sign_update --verify (it derives the key from the private one)",
-          "sign_update" not in code)
+    check("the feed step checks the feed against the repository's public key",
+          "./packaging/make_appcast_macos.sh" in feed_step and "packaging/sparkle-public-key.txt" in feed_step)
+    check("make_appcast_macos.sh verifies the signature after generate_appcast",
+          appcast_sh.index("generate_appcast") < appcast_sh.index("packaging/verify_update_signature.py"))
+    check("the feed is checked before anything is uploaded",
+          sign_job.index("make_appcast_macos.sh") < sign_job.index("actions/upload-artifact"))
+    check("nothing relies on sign_update --verify (it derives the key from the private one)",
+          "sign_update" not in code and "sign_update" not in appcast_sh)
+    check("the private update key comes in on stdin, not as an argument",
+          "--ed-key-file -" in appcast_sh and "printf '%s' \"$SPARKLE_ED_PRIVATE_KEY\" | ./packaging/make_appcast_macos.sh" in feed_step)
     check("the certificate import goes through import_signing_cert.sh",
-          "./packaging/import_signing_cert.sh" in sign_job and "security import" not in sign_job)
+          "import_signing_cert.sh" in sign_sh and "security import" not in sign_job + sign_sh)
+
+    # ---- one signing script, two callers (a tag and the trial)
+    check("macos-sign and macos-trial both call the same signing script",
+          "./packaging/sign_release_macos.sh" in sign_job and "./packaging/sign_release_macos.sh" in trial)
+    check("macos-sign and macos-trial both call the same feed script",
+          "./packaging/make_appcast_macos.sh" in sign_job and "./packaging/make_appcast_macos.sh" in trial)
+    check("neither job signs or imports by hand any more",
+          not any(w in body for body in (sign_job, trial)
+                  for w in ("codesign", "security ", "hdiutil", "generate_appcast")))
+    check("the signing script puts its keychain in the search list and puts the list back",
+          "list-keychains -d user -s \"$KC\"" in sign_sh and "list-keychains -d user -s ${SAVED" in sign_sh
+          and "trap cleanup EXIT" in sign_sh)
+
+    # ---- the trial: no secret, nothing published, nothing kept
+    check("the trial runs for a manual run only", "github.event_name == 'workflow_dispatch'" in trial)
+    check("the trial has no secret, no environment, a read-only token, no GitHub token",
+          "secrets." not in trial and "environment:" not in trial and "contents: read" in trial
+          and "write" not in trial and "github.token" not in trial and "GH_TOKEN" not in trial)
+    check("the trial uploads nothing and publishes nothing",
+          "upload-artifact" not in trial and "gh release" not in trial and "gh api" not in trial)
+    check("the trial uses a throw-away certificate and key",
+          "make_trial_credentials_macos.sh" in trial and "AILURUS_SIGN_P12" not in trial)
+    check("no job but macos-sign reads the signing environment",
+          [n for n, b in j.items() if "environment:" in b] == ["macos-sign"])
+    check("the release job does not wait for the trial", "macos-trial" not in rel.split("steps:")[0])
 
     # ---- the files the workflow calls
-    for f in ("build_macos.sh", "sign_macos.sh", "make_dmg_macos.sh", "import_signing_cert.sh"):
+    for f in ("build_macos.sh", "sign_macos.sh", "make_dmg_macos.sh", "import_signing_cert.sh",
+              "sign_release_macos.sh", "make_appcast_macos.sh", "make_trial_credentials_macos.sh"):
         p = HERE / "packaging" / f
         check(f"{f} exists and is executable", p.is_file() and os.access(p, os.X_OK))
         if sys.platform == "win32":
