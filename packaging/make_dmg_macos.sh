@@ -17,6 +17,7 @@ case "$APP" in /*) ;; *) APP="$PWD/$APP" ;; esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # this script lives in packaging/
 ROOT="$PWD"
+. "$ROOT/packaging/hdiutil_retry_macos.sh"
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ailurus-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -26,7 +27,11 @@ ln -s /Applications "$STAGE/Applications"
 cp "$ROOT/packaging/macos-first-launch.txt" "$STAGE/First launch.txt"
 
 mkdir -p "$(dirname "$DMG")"
-rm -f "$DMG"
-hdiutil create -volname "Ailurus Memory" -srcfolder "$STAGE" -format UDZO -ov "$DMG" >/dev/null
+# a failed attempt can leave a half-written image behind: every attempt starts without one
+create_dmg() {
+    rm -f "$DMG"
+    hdiutil create -volname "Ailurus Memory" -srcfolder "$STAGE" -format UDZO -ov "$DMG"
+}
+hdiutil_retry create_dmg || { echo "hdiutil create failed: $DMG"; rm -f "$DMG"; exit 1; }
 (cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")" | tee "$(basename "$DMG").sha256")
 echo "built: $DMG"

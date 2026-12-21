@@ -42,6 +42,7 @@ absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$PWD/$1" ;; es
 P12="$(absolute "$P12")"; DMG_IN="$(absolute "$DMG_IN")"; DMG_OUT="$(absolute "$DMG_OUT")"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # this script lives in packaging/
 ROOT="$PWD"
+. "$ROOT/packaging/hdiutil_retry_macos.sh"
 NAME="${AILURUS_SIGN_NAME:-Ailurus Memory Signing}"
 PUBKEY="${AILURUS_PUBLIC_KEY_FILE:-$ROOT/packaging/sparkle-public-key.txt}"
 
@@ -111,7 +112,7 @@ MNT="$WORK/dmg"
 mkdir -p "$WORK/app"
 hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DMG_IN" >/dev/null
 ditto "$MNT/Ailurus Memory.app" "$WORK/app/Ailurus Memory.app"
-hdiutil detach "$MNT" >/dev/null
+hdiutil_retry hdiutil detach "$MNT"
 MNT=""
 APP="$WORK/app/Ailurus Memory.app"
 

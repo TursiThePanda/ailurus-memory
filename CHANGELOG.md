@@ -24,6 +24,9 @@ changes below apply to it as well; the program itself is unchanged.
   identity ("The specified item could not be found in the keychain"). It is now put first in
   the list for the time of the signing, and the list is put back exactly as it was
   afterwards, also after an error.
+- **macOS: making the disk image survives `hdiutil: Resource busy`.** That error appears
+  now and then on the GitHub runners; `hdiutil create` and `detach` are now tried up to five
+  times with growing pauses, and any other error still stops at once.
 
 ### Changed
 - **macOS: the signing is a script, and a trial run runs it.** The release workflow's

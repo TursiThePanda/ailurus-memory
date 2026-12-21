@@ -16,6 +16,7 @@ absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$PWD/$1" ;; es
 DMG_IN="$(absolute "$DMG_IN")"; PUB="$(absolute "$PUB")"; DMG_OUT="$(absolute "$DMG_OUT")"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # this script lives in packaging/
 ROOT="$PWD"
+. "$ROOT/packaging/hdiutil_retry_macos.sh"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ailurus-rekey.XXXXXX")"
 MNT=""
@@ -24,7 +25,7 @@ mkdir -p "$WORK/mnt" "$WORK/app"
 MNT="$WORK/mnt"
 hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DMG_IN" >/dev/null
 ditto "$MNT/Ailurus Memory.app" "$WORK/app/Ailurus Memory.app"
-hdiutil detach "$MNT" >/dev/null
+hdiutil_retry hdiutil detach "$MNT"
 MNT=""
 # The swap would hide a build that carries a wrong key until the release itself, so the key
 # from the build is checked first, against the repository's.
