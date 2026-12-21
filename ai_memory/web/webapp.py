@@ -1673,8 +1673,12 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
                                         'passphrase cannot be remembered here.'))}"
                  f" ({esc(backend)})</p>")
     elif remembered:
-        body += (f"<p class=ok>{esc(t('The passphrase is remembered in the OS credential '
-                                     'store, and the application starts unattended.'))}</p>"
+        remembered_text = (
+            t("The passphrase is remembered in the Keychain, and the application starts "
+              "unattended.") if sys.platform == "darwin" else
+            t("The passphrase is remembered in the OS credential store, and the "
+              "application starts unattended."))
+        body += (f"<p class=ok>{esc(remembered_text)}</p>"
                  f"<form method=post action='/settings/forget'>{csrf_field(request)}"
                  f"<button type=submit>{esc(t('Forget it and ask me again'))}</button></form>")
     else:
@@ -1885,12 +1889,21 @@ def _installation_section() -> str:
             f"</p>")
 
 
+MAC_NOT_IN_APPLICATIONS = (
+    "Starting at login can be set up only when Ailurus Memory runs from the Applications "
+    "folder. Move it there, open it from there and come back.")
+
+
 def _autostart_section(request: Request) -> str:
     """What starts at login. On Linux these are two independent things and saying so is
     the point: the systemd unit runs the memory, the tray icon only watches it. Someone
     who prefers to start the memory by hand still wants the icon -- greyed out, with
     Start in its menu. On Windows the tray IS the supervisor, so there is one switch."""
     status = cli.autostart_status()
+    mac = bool(status.get("mac"))
+    if status["service"] is None and mac:
+        return (f"<h3>{esc(t('Autostart'))}</h3>"
+                f"<p class=muted>{esc(t(MAC_NOT_IN_APPLICATIONS))}</p>")
     if status["service"] is None:
         return (f"<h3>{esc(t('Autostart'))}</h3>"
                 f"<p class=muted>{esc(t('Not managed from here: there is no systemd on '
@@ -1898,6 +1911,10 @@ def _autostart_section(request: Request) -> str:
                                         'decides whether the memory starts.'))}</p>")
     rows = [("service", t("Start the memory when I log in"),
              t("Without this the memory stays locked until you start it yourself."))]
+    if mac:
+        rows = [("service", t("Start Ailurus Memory when I log in"),
+                 t("If the passphrase is not remembered in the Keychain, the app asks "
+                   "for it at every login."))]
     if status["indicator"] is not None:
         rows.append(("indicator", t("Show the tray icon when I log in"),
                      t("The icon only reports the state; it never starts the memory "

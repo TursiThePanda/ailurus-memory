@@ -90,6 +90,8 @@ Details, unattended unlock, upgrades and checking the image signature: [docs/ins
 
 **Windows:** download `ailurus-memory-<version>-windows-setup.exe` or the portable zip from [Releases](https://github.com/TursiThePanda/ailurus-memory/releases) and run it ([step by step](docs/install/windows.md), [without installing](docs/install/windows-portable.md)). The program is not signed, so SmartScreen may warn: *More info* → *Run anyway*.
 
+**macOS:** download `ailurus-memory-<version>-macos.dmg` from [Releases](https://github.com/TursiThePanda/ailurus-memory/releases) and drag the app to Applications ([step by step](docs/install/macos.md)). Apple Silicon only, macOS 13 or newer, tested on macOS 27. The app is signed with its own certificate, not an Apple Developer ID, so the first time macOS blocks it: open *System Settings* → *Privacy & Security* and click *Open Anyway*.
+
 **Linux:** the portable tarball from [Releases](https://github.com/TursiThePanda/ailurus-memory/releases), or from source with `./packaging/install.sh` (a systemd user unit and a tray indicator). See the [user guide](docs/user-guide.md#installation-linux).
 
 Whichever you choose, keep the master passphrase in a password manager. It is not stored anywhere, so if you lose it, the memory and every backup of it stay unreadable for good.
@@ -116,6 +118,7 @@ Then open `https://<your-host>:8080/`, sign in with the passphrase, and manage a
 | [docs/install/portainer.md](docs/install/portainer.md) | Portainer: the stack, unlocking from the UI, unattended unlock, upgrades |
 | [docs/install/windows.md](docs/install/windows.md) | Windows installer, step by step |
 | [docs/install/windows-portable.md](docs/install/windows-portable.md) | Windows without installing |
+| [docs/install/macos.md](docs/install/macos.md) | macOS: the disk image, "Open Anyway", the menu bar, updates |
 | [SECURITY.md](SECURITY.md) | what the encryption does and does not protect, reporting a problem |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each release |
 
@@ -138,7 +141,7 @@ docker build --target test -t ailurus-test .      # the image with the test suit
 - `ai_memory/web/` the admin web and its English and Czech texts
 - `ai_memory/features/` search by meaning, backups, history timeline, upkeep, reminders
 - `ai_memory/desktop/` the first-run wizard, the tray and the passphrase dialog
-- `packaging/` the Windows installer, the portable archives and the Linux install script
+- `packaging/` the Windows installer, the macOS app and disk image, the portable archives and the Linux install script
 - `docker/` the pinned dependencies and the embedding model fetch for the image
 
 ## Licence

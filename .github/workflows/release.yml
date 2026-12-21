@@ -3,9 +3,23 @@
 #   ailurus-memory-<v>-windows-setup.exe          Inno Setup installer
 #   ailurus-memory-<v>-windows-portable.zip       the same exe + the portable marker
 #   ailurus-memory-<v>-linux-portable.tar.gz      Linux x86_64 binary + the marker
-#   SHA256SUMS                                    checksums of the three above
+#   ailurus-memory-<v>-macos.dmg                  macOS (Apple silicon) app in a disk image
+#   appcast.xml                                   Sparkle's update feed for the macOS app
+#   SHA256SUMS                                    checksums of the four files above
 #
 # (The container image is built by build-docker.yml from the same tag.)
+#
+# macOS is two jobs, so that the secrets never share a runner with code from outside:
+#   macos-build   runs the tests and builds the app. It runs third-party code (pip, PyInstaller,
+#                 Sparkle's archive), so it gets NO secret, a read-only token, and signs ad hoc.
+#   macos-sign    only for a tag. It runs nothing from the build: it checks the DMG against the
+#                 build's checksum, takes the app out of it, signs it with the release
+#                 certificate (secrets AILURUS_SIGN_P12 = base64 of the .p12 holding the
+#                 "Ailurus Memory Signing" identity, AILURUS_SIGN_P12_PASSWORD), makes the DMG
+#                 again and signs the update feed with the Sparkle EdDSA key (secret
+#                 SPARKLE_ED_PRIVATE_KEY; its public half is packaging/sparkle-public-key.txt).
+# A manual run (Actions > release > Run workflow) is the trial: everything is built and tested,
+# the DMG is kept as a run artifact, nothing is signed with a real key and nothing is published.
 #
 # Why CI at all: PyInstaller CANNOT cross-compile -- a Windows .exe can only be produced
 # on Windows, and there is no Windows machine here. Before 1.2.0 the portable archives and
@@ -176,10 +190,236 @@ jobs:
           path: dist/ai-memory
           if-no-files-found: error
 
+  # Apple silicon, the only architecture the app is built for. Runs third-party code, so:
+  # no secret anywhere in this job, a read-only token, ad-hoc signature.
+  macos-build:
+    needs: version
+    runs-on: macos-15          # arm64
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      V: ${{ needs.version.outputs.version }}
+    outputs:
+      sha256: ${{ steps.dmg.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e .
+          pip install pyinstaller pyobjc-framework-Cocoa
+
+      # tests/test_mac.py SKIPS (exit 0) without PyObjC; here a skip would be a silent hole.
+      - name: PyObjC is present
+        run: python -c "import objc, AppKit; print('PyObjC', objc.__version__)"
+
+      - name: Test
+        env:
+          AI_MEMORY_PASSPHRASE: ci-test-passphrase
+          PYTHON: python
+        run: ./run-tests.sh
+
+      # The update source is the latest release's appcast.xml. The public key is a file in
+      # the repository; its private half is the secret SPARKLE_ED_PRIVATE_KEY, which only
+      # macos-sign sees. A trial run without the file uses a throw-away public key so that
+      # the whole Sparkle packaging path is still exercised; a tag without it fails.
+      - name: Update source and public key
+        run: |
+          f=packaging/sparkle-public-key.txt
+          if [ -s "$f" ]; then
+            key="$(tr -d '[:space:]' < "$f")"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "::error::$f is missing: a release needs the public half of the update key"; exit 1
+          else
+            echo "::warning::$f is missing: trial build with a throw-away public key"
+            key="$(python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())")"
+          fi
+          # 32 bytes of base64 and nothing else, before it goes anywhere near the environment
+          python -c "import base64,re,sys; k=sys.argv[1]; assert re.fullmatch(r'[A-Za-z0-9+/]{43}=', k) and len(base64.b64decode(k))==32" "$key" \
+            || { echo "::error::$f is not a base64 EdDSA public key (32 bytes)"; exit 1; }
+          echo "AILURUS_SPARKLE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
+          echo "AILURUS_SPARKLE_FEED_URL=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml" >> "$GITHUB_ENV"
+
+      # build_macos.sh downloads Sparkle's archive and refuses it unless its SHA-256 is the
+      # pinned one; PyInstaller bundles the app; the signature here is ad hoc.
+      - name: Build the app
+        env:
+          PYTHON: python
+        run: ./packaging/build_macos.sh "$V"
+
+      - name: Smoke-test the built app
+        run: |
+          app="dist/macos/$V/Ailurus Memory.app"
+          bin="$app/Contents/MacOS/ailurus-memory"
+          [ "$("$bin" --version | tr -d '\r')" != "" ] || { echo "::error::--version printed nothing"; exit 1; }
+          rc=0; AI_MEMORY_DATA_DIR="$RUNNER_TEMP/ai-memory-smoke" "$bin" status || rc=$?
+          [ "$rc" -le 1 ] || { echo "::error::status failed ($rc)"; exit 1; }
+          lipo -archs "$bin" | grep -qx arm64 || { echo "::error::not an arm64 binary"; exit 1; }
+          [ -d "$app/Contents/Frameworks/Sparkle.framework" ] || { echo "::error::no Sparkle.framework in the app"; exit 1; }
+          [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$V" ]
+          [ "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist")" = "$AILURUS_SPARKLE_PUBLIC_KEY" ]
+          [ "$(plutil -extract SUFeedURL raw "$app/Contents/Info.plist")" = "$AILURUS_SPARKLE_FEED_URL" ]
+          codesign --verify --deep --strict "$app"
+
+      - name: Make the DMG
+        id: dmg
+        run: |
+          ./packaging/make_dmg_macos.sh "dist/macos/$V/Ailurus Memory.app" "out/ailurus-memory-$V-macos.dmg"
+          echo "sha256=$(shasum -a 256 "out/ailurus-memory-$V-macos.dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-build
+          path: out/ailurus-memory-${{ needs.version.outputs.version }}-macos.dmg
+          if-no-files-found: error
+
+  # Only for a tag. Holds the release certificate and the update key; runs no code from the
+  # build (the DMG is only mounted and its app signed), and Sparkle's tools are fetched again
+  # and checked against the pinned SHA-256.
+  #
+  # What this separation does NOT do: the app in the DMG contains whatever pip installed in
+  # macos-build (requirements.txt is not hash-pinned for macOS), and this job signs it with
+  # the release certificate. A poisoned PyPI package would therefore ship signed. What the
+  # separation does buy: such code cannot read the certificate, the update key or a writable
+  # token, and cannot change what is signed after the checksum comparison below. Pinning
+  # the macOS dependencies with hashes (as docker/requirements.lock does) would close the
+  # gap; it is not done here because it means a second lock file (PyInstaller, PyObjC and
+  # their dependencies) to keep current for one platform.
+  #
+  # `environment: macos-release` is a GitHub Environment. The name is all the code can do;
+  # the settings are David's, in the repository: Settings > Environments > macos-release >
+  # Deployment branches and tags > "Selected branches and tags" > add the tag rule `v*`.
+  # Move the three secrets (AILURUS_SIGN_P12, AILURUS_SIGN_P12_PASSWORD,
+  # SPARKLE_ED_PRIVATE_KEY) from repository secrets into that environment, so that only a
+  # run on a v* tag can read them. (GitHub creates the environment on first use; until the
+  # tag rule is set it is unrestricted and repository secrets still work.)
+  macos-sign:
+    needs: [version, macos-build]
+    if: github.ref_type == 'tag'
+    runs-on: macos-15
+    environment: macos-release
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-build
+          path: build
+
+      - name: The DMG is the one the build made
+        env:
+          WANT: ${{ needs.macos-build.outputs.sha256 }}
+        run: |
+          got="$(shasum -a 256 "build/ailurus-memory-$V-macos.dmg" | cut -d' ' -f1)"
+          [ "$got" = "$WANT" ] || { echo "::error::DMG checksum differs from the build's"; exit 1; }
+
+      - name: Sign the app with the release certificate
+        env:
+          P12: ${{ secrets.AILURUS_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.AILURUS_SIGN_P12_PASSWORD }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$P12_PASSWORD" ]; then
+            echo "::error::secrets AILURUS_SIGN_P12 and AILURUS_SIGN_P12_PASSWORD are not set"; exit 1
+          fi
+          kc="$RUNNER_TEMP/ailurus-sign.keychain-db"
+          kcpw="$(uuidgen)"
+          printf '%s' "$P12" | base64 -D > "$RUNNER_TEMP/sign.p12"
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          security import "$RUNNER_TEMP/sign.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/sign.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpw" "$kc" >/dev/null
+          # the one identity in the throwaway keychain, by its SHA-1 fingerprint
+          found="$(security find-identity -p codesigning "$kc")"
+          ident="$(printf '%s\n' "$found" | sed -n 's/^ *1) \([0-9A-F]\{40\}\) .*/\1/p')"
+          [ -n "$ident" ] || { echo "::error::no code signing identity in the .p12"; exit 1; }
+          printf '%s\n' "$found" | grep -q '"Ailurus Memory Signing"' \
+            || { echo "::error::the identity is not \"Ailurus Memory Signing\""; exit 1; }
+
+          mnt="$RUNNER_TEMP/dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "build/ailurus-memory-$V-macos.dmg" >/dev/null
+          rm -rf build/app; mkdir build/app
+          ditto "$mnt/Ailurus Memory.app" "build/app/Ailurus Memory.app"
+          hdiutil detach "$mnt" >/dev/null
+
+          AILURUS_SIGN_IDENTITY="$ident" AILURUS_SIGN_KEYCHAIN="$kc" ./packaging/sign_macos.sh "build/app/Ailurus Memory.app"
+          # self-signed: codesign writes the certificate as "root" (the leaf is its own root)
+          want="$(printf '%s' "$ident" | tr 'A-F' 'a-f')"
+          codesign -d -r- "build/app/Ailurus Memory.app" 2>&1 | grep -Eq "certificate (leaf|root) = H\"$want\"" \
+            || { echo "::error::the app's requirement is not pinned to the release certificate"; exit 1; }
+          # the key inside the app is the one in the repository, the one the feed is signed for
+          [ "$(plutil -extract SUPublicEDKey raw "build/app/Ailurus Memory.app/Contents/Info.plist")" = "$(tr -d '[:space:]' < packaging/sparkle-public-key.txt)" ] \
+            || { echo "::error::the app carries another update key than packaging/sparkle-public-key.txt"; exit 1; }
+
+          rm -f "build/ailurus-memory-$V-macos.dmg" "build/ailurus-memory-$V-macos.dmg.sha256"
+          ./packaging/make_dmg_macos.sh "build/app/Ailurus Memory.app" "build/ailurus-memory-$V-macos.dmg"
+          security delete-keychain "$kc"
+
+      - name: Sparkle's tools, checked again
+        run: |
+          ver="$(sed -n 's/^SPARKLE_VERSION="\(.*\)"/\1/p' packaging/build_macos.sh)"
+          sum="$(sed -n 's/^SPARKLE_SHA256="\(.*\)"/\1/p' packaging/build_macos.sh)"
+          [ -n "$ver" ] && [ -n "$sum" ] || { echo "::error::no pinned Sparkle in build_macos.sh"; exit 1; }
+          txz="$RUNNER_TEMP/Sparkle-$ver.tar.xz"
+          curl -fsSL -o "$txz" "https://github.com/sparkle-project/Sparkle/releases/download/$ver/Sparkle-$ver.tar.xz"
+          [ "$(shasum -a 256 "$txz" | cut -d' ' -f1)" = "$sum" ] || { echo "::error::Sparkle checksum mismatch"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sparkle"
+          tar -xJf "$txz" -C "$RUNNER_TEMP/sparkle"
+
+      # Release notes: this version's section of CHANGELOG.md, shown in Sparkle's window.
+      - name: Signed update feed (appcast.xml)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          [ -n "$SPARKLE_ED_PRIVATE_KEY" ] || { echo "::error::secret SPARKLE_ED_PRIVATE_KEY is not set"; exit 1; }
+          mkdir -p build/feed
+          cp "build/ailurus-memory-$V-macos.dmg" build/feed/
+          awk -v v="$V" '
+            /^## / { if (on) exit; if (index($0, "[" v "]")) { on = 1; next } }
+            on' CHANGELOG.md > build/notes.md
+          [ -s build/notes.md ] || echo "Ailurus Memory $V" > build/notes.md
+          gh api markdown -f mode=gfm -f text="$(cat build/notes.md)" > "build/feed/ailurus-memory-$V-macos.html"
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$RUNNER_TEMP/sparkle/bin/generate_appcast" \
+            --ed-key-file - --embed-release-notes \
+            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
+            --link "https://github.com/$GITHUB_REPOSITORY" \
+            -o build/appcast.xml build/feed
+          grep -q 'sparkle:edSignature=' build/appcast.xml || { echo "::error::the appcast has no signature"; exit 1; }
+          grep -q "releases/download/$GITHUB_REF_NAME/ailurus-memory-$V-macos.dmg" build/appcast.xml \
+            || { echo "::error::the appcast does not point at this release's DMG"; exit 1; }
+          grep -q "<sparkle:version>$V</sparkle:version>" build/appcast.xml \
+            || { echo "::error::the appcast does not name version $V"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: |
+            build/ailurus-memory-${{ needs.version.outputs.version }}-macos.dmg
+            build/appcast.xml
+          if-no-files-found: error
+
   # One job writes the checksums and publishes, so SHA256SUMS always describes exactly
   # the files that were attached -- never a subset from a job that happened to finish.
   release:
-    needs: [version, windows, linux]
+    needs: [version, windows, linux, macos-sign]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
@@ -201,6 +441,11 @@ jobs:
           name: linux
           path: releases/v${{ needs.version.outputs.version }}/linux
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
+          path: releases/v${{ needs.version.outputs.version }}/macos
+
       # The same script a local release uses; it stages each binary with its marker file
       # and README into the portable archives.
       - name: Pack the portable archives
@@ -213,7 +458,10 @@ jobs:
           cp "$R/windows/ai-memory-setup.exe"                  "out/ailurus-memory-$V-windows-setup.exe"
           cp "$R/windows/ailurus-memory-$V-windows-portable.zip" out/
           cp "$R/linux/ailurus-memory-$V-linux-portable.tar.gz"  out/
+          cp "$R/macos/ailurus-memory-$V-macos.dmg"               out/
           (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          # the update feed is signed by its own key and is not in SHA256SUMS; it goes up with the rest
+          cp "$R/macos/appcast.xml" out/
 
       # Release notes are this version's section of CHANGELOG.md.
       - name: Release notes
