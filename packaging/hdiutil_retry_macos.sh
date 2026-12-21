@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the macOS packaging scripts; not run on its own.
 #
 # hdiutil fails now and then with "Resource busy" on the GitHub macOS runners (XProtect

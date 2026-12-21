@@ -7,6 +7,7 @@ retried; every failure is printed with the text of the error.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -43,6 +44,8 @@ def run(mode):
         bin_ = root / "bin"; bin_.mkdir()
         (bin_ / "hdiutil").write_text(HDIUTIL); (bin_ / "hdiutil").chmod(0o755)
         (bin_ / "ditto").write_text('#!/bin/bash\ncp -R "$1" "$2"\n'); (bin_ / "ditto").chmod(0o755)
+        # a Mac has shasum, a Linux machine may not; what it prints does not matter here
+        (bin_ / "shasum").write_text('#!/bin/bash\necho "0  $3"\n'); (bin_ / "shasum").chmod(0o755)
         app = root / "Ailurus Memory.app"
         (app / "Contents" / "MacOS").mkdir(parents=True)
         dmg = root / "out" / "x.dmg"
@@ -55,6 +58,10 @@ def run(mode):
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
+
+if sys.platform == "win32":
+    print("  note a macOS script; skipped on Windows")
+    raise SystemExit(0)
 
 r, n, exists = run("busy2")
 check("two busy then success: exit 0", r.returncode == 0, r.stderr + r.stdout)
