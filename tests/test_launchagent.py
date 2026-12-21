@@ -71,8 +71,11 @@ def main():
               data == {"Label": la.LABEL,
                        "ProgramArguments": ["/usr/bin/open", "-a", str(app)],
                        "RunAtLoad": True, "LimitLoadToSessionType": "Aqua"}, str(data))
-        check("the file is not group/world writable (launchd refuses such a plist)",
-              not (la.plist_path().stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH)))
+        if sys.platform == "win32":
+            print("  note the group/world writable check is skipped on Windows (no POSIX permissions)")
+        else:
+            check("the file is not group/world writable (launchd refuses such a plist)",
+                  not (la.plist_path().stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH)))
         check("no temporary file is left behind",
               [p.name for p in agents.iterdir()] == [f"{la.LABEL}.plist"])
         check("status now says enabled", la.status(app).enabled)

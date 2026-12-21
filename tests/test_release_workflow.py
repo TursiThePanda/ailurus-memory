@@ -104,6 +104,9 @@ def main():
     for f in ("build_macos.sh", "sign_macos.sh", "make_dmg_macos.sh", "import_signing_cert.sh"):
         p = HERE / "packaging" / f
         check(f"{f} exists and is executable", p.is_file() and os.access(p, os.X_OK))
+        if sys.platform == "win32":
+            print(f"  note {f} is a macOS script; the syntax check is skipped on Windows")
+            continue
         r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
         check(f"{f} parses", r.returncode == 0, r.stderr)
     check("the DMG's first-launch note exists", (HERE / "packaging" / "macos-first-launch.txt").is_file())
@@ -116,7 +119,7 @@ def main():
     key = HERE / "packaging" / "sparkle-public-key.txt"
     if key.exists():
         import base64
-        raw = base64.b64decode(key.read_text().strip(), validate=True)
+        raw = base64.b64decode(key.read_text(encoding="utf-8").strip(), validate=True)
         check("sparkle-public-key.txt is 32 bytes of base64", len(raw) == 32)
     else:
         print("  note sparkle-public-key.txt is not in the repository yet (a tag build fails on purpose)")
