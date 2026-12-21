@@ -45,12 +45,18 @@ if [ -n "${GH_TOKEN:-}" ]; then
 else
     { echo "<pre>"; sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' "$work/notes.md"; echo "</pre>"; } > "$work/feed/ailurus-memory-$V-macos.html"
 fi
-"$TMP/sparkle/bin/generate_appcast" \
+# Its output is kept: when the app carries another public key than the one that signs, it
+# only warns and leaves the signature out -- that warning is what to look for.
+if ! "$TMP/sparkle/bin/generate_appcast" \
     --ed-key-file - --embed-release-notes \
     --download-url-prefix "https://github.com/$REPO/releases/download/$RELEASE_TAG/" \
     --link "https://github.com/$REPO" \
-    -o "$work/appcast.xml" "$work/feed"
-grep -q 'sparkle:edSignature=' "$work/appcast.xml" || { echo "::error::the appcast has no signature"; exit 1; }
+    -o "$work/appcast.xml" "$work/feed" > "$work/generate_appcast.log" 2>&1; then
+    cat "$work/generate_appcast.log"; echo "::error::generate_appcast failed"; exit 1
+fi
+cat "$work/generate_appcast.log"
+grep -q 'sparkle:edSignature=' "$work/appcast.xml" \
+    || { echo "::error::the appcast has no signature (generate_appcast said the above)"; exit 1; }
 grep -q "releases/download/$RELEASE_TAG/ailurus-memory-$V-macos.dmg" "$work/appcast.xml" \
     || { echo "::error::the appcast does not point at this release's DMG"; exit 1; }
 grep -q "<sparkle:version>$V</sparkle:version>" "$work/appcast.xml" \

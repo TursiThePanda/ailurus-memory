@@ -406,11 +406,21 @@ jobs:
           pip install cryptography
           ./packaging/make_trial_credentials_macos.sh "$RUNNER_TEMP/trial"
 
+      # generate_appcast signs only an app that carries the public half of the signing key,
+      # so the trial's app gets the throw-away public key (the only change the trial makes
+      # to the release scripts' input) and goes into a new DMG.
+      - name: Put the throw-away update key into the app
+        run: |
+          ./packaging/rekey_dmg_trial_macos.sh "build/ailurus-memory-$V-macos.dmg" \
+            "$RUNNER_TEMP/trial/sparkle_public_key.txt" "$RUNNER_TEMP/trial/rekeyed.dmg"
+
       - name: Sign the app (the release script, the throw-away certificate)
+        env:
+          AILURUS_PUBLIC_KEY_FILE: ${{ runner.temp }}/trial/sparkle_public_key.txt
         run: |
           P12_PASSWORD="$(cat "$RUNNER_TEMP/trial/trial.p12.password")" \
             ./packaging/sign_release_macos.sh "$RUNNER_TEMP/trial/trial.p12" \
-            "build/ailurus-memory-$V-macos.dmg" "build/signed/ailurus-memory-$V-macos.dmg"
+            "$RUNNER_TEMP/trial/rekeyed.dmg" "build/signed/ailurus-memory-$V-macos.dmg"
 
       - name: Update feed (the release script, the throw-away key)
         env:

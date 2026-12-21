@@ -122,6 +122,12 @@ def main():
     check("the trial has no secret, no environment, a read-only token, no GitHub token",
           "secrets." not in trial and "environment:" not in trial and "contents: read" in trial
           and "write" not in trial and "github.token" not in trial and "GH_TOKEN" not in trial)
+    check("only the trial swaps the update key in the app, the release scripts do not",
+          "rekey_dmg_trial_macos.sh" in trial and "SUPublicEDKey" not in sign_job + trial
+          and "-replace" not in sign_sh + appcast_sh and "AILURUS_PUBLIC_KEY_FILE" in trial
+          and "rekeyed.dmg" in trial)
+    check("the feed script keeps and shows generate_appcast's output",
+          "generate_appcast.log" in appcast_sh and 'cat "$work/generate_appcast.log"' in appcast_sh)
     check("the trial uploads nothing and publishes nothing",
           "upload-artifact" not in trial and "gh release" not in trial and "gh api" not in trial)
     check("the trial uses a throw-away certificate and key",
@@ -132,7 +138,7 @@ def main():
 
     # ---- the files the workflow calls
     for f in ("build_macos.sh", "sign_macos.sh", "make_dmg_macos.sh", "import_signing_cert.sh",
-              "sign_release_macos.sh", "make_appcast_macos.sh", "make_trial_credentials_macos.sh"):
+              "sign_release_macos.sh", "make_appcast_macos.sh", "make_trial_credentials_macos.sh", "rekey_dmg_trial_macos.sh"):
         p = HERE / "packaging" / f
         check(f"{f} exists and is executable", p.is_file() and os.access(p, os.X_OK))
         if sys.platform == "win32":
