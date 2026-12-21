@@ -7,9 +7,9 @@ private repository; their entries are summaries of its history.
 ## [1.9.1] — 2026-12-21
 
 Version 1.9.0 was published as a container image only: its macOS build failed at the
-signature, so the release has no downloads. **1.9.1 is the first release with the
-installer, the portable archives and the macOS disk image** (the 1.9.0 changes below
-apply to it as well). The program itself is unchanged.
+signature, so that version has no downloads. **1.9.1 brings the downloads: the Windows
+installer, the portable archives and, for the first time, the macOS disk image.** The 1.9.0
+changes below apply to it as well; the program itself is unchanged.
 
 ### Added
 - **Ailurus Memory for macOS** (first available here; announced in 1.9.0). A menu-bar app
