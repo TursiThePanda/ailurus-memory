@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import signal
 import socket
@@ -32,6 +33,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from ai_memory.core import launchagent, paths
 HOST = os.environ.get("AI_MEMORY_HOST", "127.0.0.1")
@@ -547,7 +549,7 @@ def cmd_network(args) -> int:
 SYSTEMD_UNIT = """\
 [Unit]
 Description=AI Memory (admin web + MCP on :{mcp_port})
-Documentation=file:{repo}/README.md
+Documentation={readme_url}
 # Both of these matter. After= keeps the unit from starting before the Plasma session
 # exists -- the passphrase prompt is a desktop dialog, and one drawn with no session to
 # draw into never appears. PartOf= ties it to the session's lifetime, so logging out
@@ -557,13 +559,13 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-Environment=AI_MEMORY_DB={db}
+Environment={db_env}
 # The passphrase is NOT here, and must not be: a unit file is world-readable on disk,
 # and anything in Environment= also shows up in `systemctl --user show-environment`.
 # `ai-memory run` asks for it once at startup and hands it to both children through
 # its inherited environment -- see the module docstring in cli.py.
-WorkingDirectory={repo}
-ExecStart={python} -m ai_memory.cli run
+WorkingDirectory={unit_repo}
+ExecStart={unit_python} -m ai_memory.cli run
 # Long enough for the dialog to sit waiting while the user is still logging in.
 TimeoutStartSec=330
 # The supervisor kills its own children after STOP_GRACE_SECONDS, so this is only the
@@ -586,7 +588,7 @@ DESKTOP_ENTRY = """\
 Type=Application
 Name=AI Memory
 Comment=Shared encrypted memory for AI assistants
-Exec={python} -m ai_memory.cli start
+Exec={exec_python} -m ai_memory.cli start
 Path={repo}
 Icon=ai-memory
 Terminal=false
@@ -599,7 +601,7 @@ Exec=xdg-open http://{host}:{web_port}
 
 [Desktop Action Stop]
 Name=Stop
-Exec={python} -m ai_memory.cli stop
+Exec={exec_python} -m ai_memory.cli stop
 """
 
 
@@ -611,7 +613,7 @@ Comment=Shows whether the memory is running
 # The SYSTEM python on purpose, not the venv: the indicator needs `gi`, which an
 # isolated venv does not have and cannot easily get. It imports nothing from this
 # project, so it does not need the venv for anything else. See indicator.py.
-Exec={system_python} {repo}/ai_memory/desktop/indicator.py
+Exec={exec_system_python} {exec_indicator}
 Icon=ai-memory
 Terminal=false
 X-GNOME-Autostart-enabled=true
@@ -783,7 +785,31 @@ def _install_target() -> str:
             else "graphical-session.target")
 
 
-def _texts() -> tuple[str, str]:
+# A path with a space is split into two arguments unless it is quoted, and the service
+# then does not start. Quoted only when needed, so an ordinary path reads as before.
+# A backslash is the separator on Windows, where these files are only ever printed.
+_NEEDS_QUOTES = re.compile(r"""[\s"'<>~|&;$*?#()`""" + ("" if os.sep == "\\" else r"\\") + "]")
+
+
+def _unit_word(text: str) -> str:
+    """One word of a systemd unit line (ExecStart=, Environment=)."""
+    text = text.replace("%", "%%")          # % starts a specifier
+    if not _NEEDS_QUOTES.search(text):
+        return text
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _desktop_word(text: str) -> str:
+    """One argument of an Exec= line, as the Desktop Entry Specification quotes it."""
+    text = text.replace("%", "%%")          # % starts a field code
+    if not _NEEDS_QUOTES.search(text):
+        return text
+    quoted = '"' + re.sub(r'(["`$\\])', r"\\\1", text) + '"'
+    # Exec= is a string value first, so every backslash is escaped once more.
+    return quoted.replace("\\", "\\\\")
+
+
+def _texts() -> tuple[str, str, str]:
     """Unit and .desktop, filled in from where this checkout ACTUALLY is.
 
     Both files used to be committed with the author's own paths baked in --
@@ -792,10 +818,19 @@ def _texts() -> tuple[str, str]:
     whole point of this command: the interpreter is the venv running it, the repo is
     where this file lives.
     """
-    fields = dict(repo=str(ROOT), python=sys.executable, db=str(paths.db_path()),
+    repo = str(ROOT)
+    fields = dict(repo=repo,
+                  # WorkingDirectory= takes the rest of the line as it is -- quotes
+                  # would become part of the path. Only % means something there.
+                  unit_repo=repo.replace("%", "%%"),
+                  unit_python=_unit_word(sys.executable),
+                  db_env=_unit_word(f"AI_MEMORY_DB={paths.db_path()}"),
+                  readme_url="file:" + quote(f"{repo}/README.md").replace("%", "%%"),
+                  exec_python=_desktop_word(sys.executable),
+                  exec_system_python=_desktop_word(_system_python()),
+                  exec_indicator=_desktop_word(f"{repo}/ai_memory/desktop/indicator.py"),
                   mcp_port=MCP_PORT, web_port=WEB_PORT, host=HOST,
-                  target=_install_target(),
-                  system_python=_system_python())
+                  target=_install_target())
     return (SYSTEMD_UNIT.format(**fields), DESKTOP_ENTRY.format(**fields),
             INDICATOR_AUTOSTART.format(**fields))
 

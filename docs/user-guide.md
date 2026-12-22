@@ -66,7 +66,7 @@ The container image is signed instead. See
 Add `--qt` for a native-looking Qt passphrase dialog in KDE (~230 MB; the built-in one
 is drawn with tkinter and is just as safe). `install.sh` is safe to re-run and never
 touches the database — `--uninstall` removes the
-unit, the desktop entry and the venv, and leaves the store exactly where it is. Drop
+unit, the desktop entries, the icons and the venv, and leaves the store exactly where it is. Drop
 `--semantic` to skip onnxruntime and friends (~200 MB) if search by meaning is not wanted;
 add `--tray` only to test the Windows-style tray, which does not work under Wayland.
 

@@ -15,6 +15,16 @@ private repository; their entries are summaries of its history.
   the root of the checkout. It now runs `python -m ai_memory.cli`.
 - Other commands left over from before 1.2.0 in the user guide and the Windows testing
   notes.
+- **A backup with `--keep 0` deleted the copy it had just made and reported success**, and
+  a negative number deleted every copy. A value below 1, also from
+  `AI_MEMORY_BACKUP_KEEP`, is now refused before anything is written or removed.
+- `./packaging/install.sh` run from the folder of another checkout executed that
+  checkout's code; it now calls the installed `ai-memory`.
+- `./packaging/install.sh --uninstall` also removes the tray indicator's autostart entry
+  and the icons.
+- **The service did not start from a folder whose path contains a space.** The systemd
+  unit and the desktop entries now quote their paths; run `ai-memory install-service`
+  again if yours is such a folder.
 
 ## [1.9.1] — 2026-12-21
 

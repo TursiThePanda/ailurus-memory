@@ -40,7 +40,7 @@ PATTERNS = {
     "script": [PYTHON + r'"?(?:\$\{?REPO\}?/|/app/)?([\w./\\-]+\.py)\b',
                # `cli.py status`: a command written without its interpreter
                r"`([\w./\\-]+\.py) +[a-z-][^`]*`"],
-    "module": [r"(?:\bpython3?(?:\.exe)?|\$\{?PY(?:THON)?\}?\"?)\s+(?:-[IBu]\s+)*-m\s+(ai_memory[\w.]*)",
+    "module": [r"(?:\bpython3?(?:\.exe)?|\$\{?PY(?:THON)?\}?\"?)\s+(?:-[IBu]\s+)*-m\s+([A-Za-z_][\w.]*)",
                r'\s-c\s+"(?:from|import)\s+([\w.]+(?:\s+import\s+\w+)?)'],
     "file": [r"(?<![\w.])/app/([\w./-]*\w)",
              r"(?<![\w.])\./([\w./-]+\.sh)\b",
@@ -49,11 +49,16 @@ PATTERNS = {
 }
 
 
+# Run with `-m` in the documentation and installed with pip, so not in this checkout.
+THIRD_PARTY = {"pip", "PyInstaller"}
+
+
 def module_exists(name: str) -> bool:
     """`ai_memory.x.y`, or `package import module` as it stands after -c "from ...."""
     package, _, member = re.sub(r"\s+import\s+", " ", name).partition(" ")
     if package.split(".")[0] != "ai_memory":
-        return package.split(".")[0] in sys.stdlib_module_names
+        top = package.split(".")[0]
+        return top in sys.stdlib_module_names or top in THIRD_PARTY
 
     def is_module(dotted: str) -> bool:
         path = ROOT.joinpath(*dotted.split("."))
@@ -94,6 +99,7 @@ SAMPLES = {
     '"$PY" "$REPO/cli.py" install-service': ("script", "cli.py"),
     "check with `cli.py status` afterwards": ("script", "cli.py"),
     r".venv\Scripts\python -m ai_memory.backup": ("module", "ai_memory.backup"),
+    "python3 -m backup --dest /mnt/nas": ("module", "backup"),
     r'.venv\Scripts\python -c "import paths; print()"': ("module", "paths"),
     r"pyinstaller --clean --noconfirm ai-memory.spec": ("file", "ai-memory.spec"),
     "./packaging/setup.sh --semantic": ("file", "packaging/setup.sh"),
