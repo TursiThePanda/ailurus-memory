@@ -18,6 +18,12 @@ private repository; their entries are summaries of its history.
 - **A backup with `--keep 0` deleted the copy it had just made and reported success**, and
   a negative number deleted every copy. A value below 1, also from
   `AI_MEMORY_BACKUP_KEEP`, is now refused before anything is written or removed.
+- **Removing old backups could delete the copy just made** when the folder held another
+  `memory-*.db` file, such as `memory-before-upgrade.db`. Only files named the way the
+  backup names them are now counted and deleted, the new copy is never removed, and copies
+  dated later than it are left alone.
+- An `AI_MEMORY_BACKUP_KEEP` that is empty or not a number ended in a traceback, also when
+  starting the admin web. The backup command now says what is wrong.
 - `./packaging/install.sh` run from the folder of another checkout executed that
   checkout's code; it now calls the installed `ai-memory`.
 - `./packaging/install.sh --uninstall` also removes the tray indicator's autostart entry
