@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -37,9 +38,13 @@ DEFAULT_DB = str(paths.db_path())
 # configuration now (AI_MEMORY_BACKUP_DEST), because a default naming one person's
 # mount point is wrong on every other machine.
 DEFAULT_DEST = str(paths.backup_dest())
-DEFAULT_KEEP = int(os.environ.get("AI_MEMORY_BACKUP_KEEP", "14"))
+DEFAULT_KEEP = 14
 PREFIX = "memory-"
 SUFFIX = ".db"
+STAMP_FORMAT = "%Y-%m-%dT%H%M%SZ"
+# Exactly the names run() produces: the timestamp, and _NN for a second copy of a second.
+OWN_NAME = re.compile(re.escape(PREFIX) + r"(\d{4}-\d{2}-\d{2}T\d{6}Z)(?:_(\d{2,}))?"
+                      + re.escape(SUFFIX))
 
 
 def snapshot(src: str, out: Path) -> None:
@@ -104,12 +109,29 @@ def verify(path: Path) -> tuple[bool, str, int]:
         con.close()
 
 
-def rotate(dest: Path, keep: int) -> list[str]:
-    """Delete the oldest copies beyond `keep`. Sorted by name, which sorts by date
-    because the timestamp is ISO and fixed-width."""
-    existing = sorted(p for p in dest.glob(f"{PREFIX}*{SUFFIX}") if p.is_file())
+def rotate(dest: Path, keep: int, new: Path) -> list[str]:
+    """Delete the oldest copies beyond `keep`, counting `new`, the copy just made.
+
+    Only names that run() itself produces are counted or deleted. Anything else in the
+    folder, such as `memory-before-upgrade.db`, belongs to whoever put it there.
+
+    `new` is never deleted. Copies stamped later than it are left out as well: the clock
+    was wrong either then or now, so their age is unknown.
+    """
+    def age(name: str) -> tuple[str, int] | None:
+        m = OWN_NAME.fullmatch(name)
+        # the suffix as a number: by name, _100 would sort before _99
+        return (m[1], int(m[2] or 0)) if m else None
+
+    stamp = age(new.name)[0]
+    older = []
+    for p in dest.glob(f"{PREFIX}*{SUFFIX}"):
+        key = age(p.name)
+        if key and key[0] <= stamp and p.name != new.name and p.is_file():
+            older.append((key, p))
+    older.sort()
     dropped = []
-    for old in existing[:max(0, len(existing) - keep)]:
+    for _, old in older[:max(0, len(older) - (keep - 1))]:
         try:
             old.unlink()
             dropped.append(old.name)
@@ -158,21 +180,18 @@ def run(src: str, dest_dir: str, keep: int) -> dict:
     # second would then collide and silently overwrite — which quietly breaks `keep`
     # (you ask for 14 copies and get 13). A suffix costs nothing and makes every run
     # produce exactly one new file.
-    stamp = started.strftime("%Y-%m-%dT%H%M%SZ")
+    stamp = started.strftime(STAMP_FORMAT)
     final = dest / f"{PREFIX}{stamp}{SUFFIX}"
-    # The suffix must sort AFTER the plain name, because rotation deletes by sorted
-    # order and would otherwise treat the second copy of a second as the oldest file
-    # in the directory. '_' (0x5F) sorts after '.' (0x2E); '-' does not. Zero-padded
-    # so _02 stays before _10.
+    # Zero-padded so that a listing shows the copies in order.
     #
     # It must also be higher than every suffix already present, not merely unused:
     # rotation frees up low numbers, so "first gap" would hand a brand-new backup an
-    # old-sorting name (_02 next to a surviving _07) and the next rotation would
-    # delete the newest file first.
+    # old number (_02 next to a surviving _07) and the next rotation would delete the
+    # newest file first.
     # The test is "does anything with this timestamp already exist", not "is this
     # exact name free". After a rotation the plain name can be free while _01.._03
-    # survive; taking it back would again produce a new file that sorts before older
-    # ones. Numbering only restarts once every copy of that second is gone.
+    # survive; taking it back would again produce a new file that counts as older than
+    # those. Numbering only restarts once every copy of that second is gone.
     same = list(dest.glob(f"{PREFIX}{stamp}*{SUFFIX}"))
     if same:
         used = [0]
@@ -209,7 +228,7 @@ def run(src: str, dest_dir: str, keep: int) -> dict:
             return result
 
     result["destination"] = str(final)
-    result["removed"] = rotate(dest, keep)
+    result["removed"] = rotate(dest, keep, final)
     result["ok"] = True
     result["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return result
@@ -220,10 +239,21 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", default=DEFAULT_DB, help=f"source database (default: {DEFAULT_DB})")
     ap.add_argument("--dest", default=DEFAULT_DEST, help=f"destination directory (default: {DEFAULT_DEST})")
-    ap.add_argument("--keep", type=int, default=DEFAULT_KEEP,
-                    help=f"how many copies to keep (default: {DEFAULT_KEEP})")
+    ap.add_argument("--keep", type=int,
+                    help="how many copies to keep (default: AI_MEMORY_BACKUP_KEEP,"
+                         f" else {DEFAULT_KEEP})")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     args = ap.parse_args()
+
+    # Read here and not at import: the admin web imports this module, and a bad value
+    # must not stop it from starting.
+    if args.keep is None:
+        raw = os.environ.get("AI_MEMORY_BACKUP_KEEP", str(DEFAULT_KEEP))
+        try:
+            args.keep = int(raw)
+        except ValueError:
+            ap.error(f"AI_MEMORY_BACKUP_KEEP must be a whole number of at least 1, not"
+                     f" {raw!r} -- nothing was written or removed")
 
     res = run(args.db, args.dest, args.keep)
 

@@ -123,6 +123,60 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
               r.returncode != 0 and "at least 1" in r.stderr
               and sorted(p.name for p in dest.glob("memory-*.db")) == before)
 
+    for bad in ("abc", ""):
+        r = subprocess.run([sys.executable, "-m", "ai_memory.features.backup", "--db", str(db),
+                            "--dest", str(dest)], capture_output=True, text=True,
+                           env=dict(os.environ, AI_MEMORY_BACKUP_KEEP=bad),
+                           cwd=Path(__file__).resolve().parent.parent)
+        check(f"AI_MEMORY_BACKUP_KEEP={bad!r} is a clear error, not a traceback",
+              r.returncode != 0 and "AI_MEMORY_BACKUP_KEEP must be" in r.stderr
+              and "Traceback" not in r.stderr
+              and sorted(p.name for p in dest.glob("memory-*.db")) == before)
+    r = subprocess.run([sys.executable, "-c", "import ai_memory.features.backup"],
+                       capture_output=True, text=True,
+                       env=dict(os.environ, AI_MEMORY_BACKUP_KEEP="abc"),
+                       cwd=Path(__file__).resolve().parent.parent)
+    check("a bad AI_MEMORY_BACKUP_KEEP does not break importing the module",
+          r.returncode == 0)
+
+    # --- files the backup did not make ---------------------------------------
+    # They used to take part in rotation: any of them sorting after the new copy made
+    # `keep=1` delete that copy and report success.
+    def folder(name: str, *files: str) -> Path:
+        d = tmp / name
+        d.mkdir()
+        for f in files:
+            (d / f).write_text("x")
+        return d
+
+    def listing(d: Path) -> set[str]:
+        return {p.name for p in d.iterdir()}
+
+    foreign = {"memory-before-upgrade.db", "memory-2020-01-01.db",
+               "memory-20200101T000000Z.db", "memory-2020-01-01T000000Z_old.db"}
+    for keep in (1, 2):
+        d = folder(f"foreign{keep}", *foreign, "memory-2020-01-01T000000Z.db",
+                   "memory-2020-01-02T000000Z.db")
+        res = backup.run(str(db), str(d), keep=keep)
+        made = Path(res["destination"]).name
+        old = {"memory-2020-01-02T000000Z.db"} if keep == 2 else set()
+        check(f"keep={keep}: foreign files are neither counted nor deleted",
+              res["ok"] and listing(d) == foreign | old | {made})
+
+    # --- copies dated in the future ------------------------------------------
+    future = {"memory-2999-01-01T000000Z.db", "memory-2999-01-02T000000Z.db"}
+    d = folder("future", *future, "memory-2020-01-01T000000Z.db")
+    res = backup.run(str(db), str(d), keep=1)
+    check("the copy just made survives copies dated in the future, which stay too",
+          res["ok"] and listing(d) == future | {Path(res["destination"]).name}
+          and res["removed"] == ["memory-2020-01-01T000000Z.db"])
+
+    d = folder("suffix", "memory-2020-01-01T000000Z_99.db",
+               "memory-2020-01-01T000000Z_100.db", "memory-2020-01-01T000000Z_101.db")
+    removed = backup.rotate(d, 2, d / "memory-2020-01-01T000000Z_101.db")
+    check("_100 counts as newer than _99",
+          removed == ["memory-2020-01-01T000000Z_99.db"])
+
     missing = backup.run(str(tmp / "nope.db"), str(dest), keep=3)
     check("a missing source fails loudly", not missing["ok"] and "no database" in missing["error"])
     check("a missing source writes nothing", len(list(dest.glob("memory-*.db"))) == 3)
@@ -144,10 +198,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     res = backup.run(str(db), str(dest), keep=9)
     check("a live, open database can be backed up", res["ok"])
     newest = Path(res["destination"])
-    # Rotation deletes by sorted name, so the file just written must sort last.
-    # It did not, before this was fixed: after a rotation freed the low suffixes, a
-    # new backup took an old-sorting name and would have been deleted first.
-    check("the newest backup sorts last, so rotation cannot eat it",
+    # After a rotation frees the low suffixes, a new backup must not take an old-sorting
+    # name: the next rotation would delete it first.
+    check("the newest backup sorts last",
           sorted(dest.glob("memory-*.db"))[-1] == newest)
     live_copy = SecureStore(str(newest), PW)
     check("the snapshot contains writes made moments earlier",
