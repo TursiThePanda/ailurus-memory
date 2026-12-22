@@ -145,7 +145,7 @@ ai-memory start
 # admin web: http://127.0.0.1:8080/    MCP endpoint: http://127.0.0.1:8080/mcp    health: /healthz
 ```
 
-`ai-memory start` runs the single app in the background after one passphrase prompt; `ai-memory run` keeps it in the foreground, `ai-memory stop` stops it, `ai-memory status` says what is running. (Before the package is installed: `python cli.py start`.) Since 1.2.0 the admin web and the MCP endpoint are served by the same process on the same port — there is no longer a separate :8081, and `python webapp.py` / `python server.py` with `HOST`/`PORT` are no longer how it is run.
+`ai-memory start` runs the single app in the background after one passphrase prompt; `ai-memory run` keeps it in the foreground, `ai-memory stop` stops it, `ai-memory status` says what is running. (Before the package is installed: `python -m ai_memory.cli start`.) Since 1.2.0 the admin web and the MCP endpoint are served by the same process on the same port — there is no longer a separate :8081, and the separate `webapp.py` / `server.py` launch lines with `HOST`/`PORT` are no longer how it is run.
 
 ### Starting at login (systemd user unit)
 ```bash
@@ -516,7 +516,7 @@ ignored later.
 ### Importing a backup (since 1.5.0)
 
 *Settings* → **Import a backup…** opens a dialog: choose the file (a scheduled export, a
-copy from `backup.py`, or `memory.db` from another installation), type the passphrase that
+copy made by `ai_memory.features.backup`, or `memory.db` from another installation), type the passphrase that
 memory had when the copy was made (leave it empty if it is the same as now) and this
 memory's passphrase. The file is checked on a staged copy — integrity, the wrapped key,
 the passphrase — and the dialog shows what is inside: records, attachments, namespaces,

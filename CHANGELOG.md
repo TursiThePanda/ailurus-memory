@@ -4,6 +4,18 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [Unreleased]
+
+### Fixed
+- **The backup command in the Docker guide did not work.** It called `/app/backup.py`,
+  which is not in the image; it is `python -m ai_memory.features.backup`. **If you have a
+  timer or a cron job built on the old line, change it and check that a copy really
+  arrives: it has not been backing up.**
+- **`./packaging/install.sh` stopped at the service step**, because it called `cli.py` in
+  the root of the checkout. It now runs `python -m ai_memory.cli`.
+- Other commands left over from before 1.2.0 in the user guide and the Windows testing
+  notes.
+
 ## [1.9.1] — 2026-12-21
 
 Version 1.9.0 was published as a container image only: its macOS build failed at the

@@ -94,10 +94,10 @@ fi
 # --- service -----------------------------------------------------------------------
 if [ "$WITH_SERVICE" = 1 ]; then
     echo "==> writing the systemd user unit, desktop entry and tray indicator"
-    "$PY" "$REPO/cli.py" install-service
+    "$PY" -m ai_memory.cli install-service
     if [ "$AUTOSTART" = 0 ]; then
         echo "==> turning autostart off (as asked)"
-        "$PY" "$REPO/cli.py" autostart off
+        "$PY" -m ai_memory.cli autostart off
     fi
 fi
 
