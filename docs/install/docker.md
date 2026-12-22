@@ -270,7 +270,7 @@ or the backups are useless.
 - A one-off copy, any time, with no passphrase needed:
 
   ```bash
-  docker exec ailurus-memory python /app/backup.py --dest /backup --keep 14
+  docker exec ailurus-memory python -m ai_memory.features.backup --dest /backup --keep 14
   ```
 
   It takes a consistent snapshot of the live database and checks it before it publishes

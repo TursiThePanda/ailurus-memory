@@ -38,7 +38,8 @@ usage: ./packaging/install.sh [--semantic] [--qt] [--tray]
                 install everything, but do not start any of it at login. The memory
                 then waits for `ai-memory start` (or the tray icon's Start). Change
                 your mind later with `ai-memory autostart on`.
-  --uninstall   remove the unit, the desktop entry and the venv. NEVER the database.
+  --uninstall   remove the unit, the desktop entry, the tray indicator's autostart,
+                the icons and the venv. NEVER the database.
 EOF
 }
 
@@ -58,8 +59,16 @@ done
 
 if [ "$UNINSTALL" = 1 ]; then
     systemctl --user disable --now ai-memory.service 2>/dev/null || true
+    ICONS="$HOME/.local/share/icons/hicolor"
     rm -fv "$HOME/.config/systemd/user/ai-memory.service" \
-           "$HOME/.local/share/applications/ai-memory.desktop"
+           "$HOME/.local/share/applications/ai-memory.desktop" \
+           "$HOME/.config/autostart/ai-memory-indicator.desktop" \
+           "$ICONS/scalable/apps/ai-memory.svg" \
+           "$ICONS/64x64/apps/ai-memory.png"
+    # A cache written at install time would go on listing the removed icons.
+    if [ -f "$ICONS/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null; then
+        gtk-update-icon-cache -f -t "$ICONS" >/dev/null 2>&1 || true
+    fi
     systemctl --user daemon-reload 2>/dev/null || true
     rm -rf "$VENV"
     echo
@@ -94,10 +103,12 @@ fi
 # --- service -----------------------------------------------------------------------
 if [ "$WITH_SERVICE" = 1 ]; then
     echo "==> writing the systemd user unit, desktop entry and tray indicator"
-    "$PY" "$REPO/cli.py" install-service
+    # The installed command, not `-m ai_memory.cli`: -m looks in the current directory
+    # first, so run from inside another checkout it would execute that one's code.
+    "$VENV/bin/ai-memory" install-service
     if [ "$AUTOSTART" = 0 ]; then
         echo "==> turning autostart off (as asked)"
-        "$PY" "$REPO/cli.py" autostart off
+        "$VENV/bin/ai-memory" autostart off
     fi
 fi
 

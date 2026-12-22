@@ -28,9 +28,9 @@ Nothing else. No compiler, no Visual Studio.
 ## 2. Run the test suite
 
     set AI_MEMORY_PASSPHRASE=test-pass
-    for %f in (test_*.py) do .venv\Scripts\python %f
+    for %f in (tests\test_*.py) do .venv\Scripts\python %f
 
-All 17 must pass. They start real servers on localhost, so this is the first genuine
+All must pass. They start real servers on localhost, so this is the first genuine
 proof the project works on Windows at all.
 
 **Watch for:** anything mentioning an encoding error, a path with `ai-memory\ai-memory`
@@ -39,7 +39,7 @@ prompt appeared where none was expected).
 
 ## 3. Check the paths are what we think
 
-    .venv\Scripts\python -c "import paths; print(paths.db_path()); print(paths.attachments_dir())"
+    .venv\Scripts\python -c "from ai_memory.core import paths; print(paths.db_path()); print(paths.attachments_dir())"
 
 Expected:
 
@@ -69,12 +69,12 @@ treatment:
 
 An icon should appear in the notification area. Right-click it: the menu must say
 **Running**, "Open admin web" must open :8080, and **Quit must actually stop the
-process** — check with `cli.py status` afterwards, it should say stopped.
+process** — check with `python -m ai_memory.cli status` afterwards, it should say stopped.
 
 ## 5. Build the executable and the installer
 
-    .venv\Scripts\pyinstaller --clean --noconfirm ai-memory.spec
-    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+    .venv\Scripts\pyinstaller --clean --noconfirm packaging\ai-memory.spec
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss
 
 Both land in `dist\`.
 

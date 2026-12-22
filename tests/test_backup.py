@@ -14,6 +14,7 @@ import sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -104,6 +105,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           names == sorted(names)[-3:])
 
     # --- failure modes -------------------------------------------------------
+    # keep below 1 used to delete the copy it had just made (0), or every copy (-1),
+    # and report success
+    before = sorted(p.name for p in dest.glob("memory-*.db"))
+    for bad in (0, -1):
+        res = backup.run(str(db), str(dest), keep=bad)
+        check(f"keep={bad} is refused and says why",
+              not res["ok"] and "at least 1" in (res["error"] or ""))
+        check(f"keep={bad} writes and removes nothing",
+              sorted(p.name for p in dest.glob("memory-*.db")) == before)
+    for args, env in ((["--keep", "0"], {}), ([], {"AI_MEMORY_BACKUP_KEEP": "0"})):
+        r = subprocess.run([sys.executable, "-m", "ai_memory.features.backup", "--db", str(db),
+                            "--dest", str(dest), *args], capture_output=True, text=True,
+                           env=dict(os.environ, **env),
+                           cwd=Path(__file__).resolve().parent.parent)
+        check(f"the command refuses {args or env} with a non-zero exit",
+              r.returncode != 0 and "at least 1" in r.stderr
+              and sorted(p.name for p in dest.glob("memory-*.db")) == before)
+
     missing = backup.run(str(tmp / "nope.db"), str(dest), keep=3)
     check("a missing source fails loudly", not missing["ok"] and "no database" in missing["error"])
     check("a missing source writes nothing", len(list(dest.glob("memory-*.db"))) == 3)

@@ -41,6 +41,129 @@ def _usable_bash() -> bool:
     return r.returncode == 0 and r.stdout.strip() == "ok"
 
 
+def quoting_checks():
+    """A checkout in a directory with a space: systemd split ExecStart= and Environment=
+    at it, and the desktop files could not be loaded at all."""
+    if sys.platform != "linux":
+        print("  SKIPPED  unit and desktop quoting is Linux-only")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        # (a % as well is escaped, but GLib then cannot find the program: its limit)
+        root = Path(tmp) / "my projects $x (1)"
+        python = root / "bin" / "python"
+        (root / "ai_memory" / "desktop").mkdir(parents=True)
+        python.parent.mkdir()
+        # stands in for both interpreters and records what it was started with
+        python.write_text('#!/bin/sh\nprintf "%s|" "$@" > "$(dirname "$0")/args"\n')
+        python.chmod(0o755)
+        real = cli.ROOT, sys.executable, os.environ.get("AI_MEMORY_DB"), cli._system_python
+        try:
+            cli.ROOT, sys.executable = root, str(python)
+            cli._system_python = lambda: str(python)
+            os.environ["AI_MEMORY_DB"] = str(root / "memory.db")
+            unit, desktop, autostart = cli._texts()
+        finally:
+            cli.ROOT, sys.executable, cli._system_python = real[0], real[1], real[3]
+            if real[2] is None:
+                os.environ.pop("AI_MEMORY_DB", None)
+            else:
+                os.environ["AI_MEMORY_DB"] = real[2]
+        lines = dict(l.split("=", 1) for l in unit.splitlines() if "=" in l and l[0] != "#")
+        check("the unit quotes the interpreter",
+              lines["ExecStart"].startswith('"') and '" -m ai_memory.cli run' in lines["ExecStart"],
+              lines["ExecStart"])
+        check("...and the whole database assignment",
+              lines["Environment"].startswith('"AI_MEMORY_DB='), lines["Environment"])
+        check("...but not WorkingDirectory, where quotes would be part of the path",
+              lines["WorkingDirectory"] == str(root))
+        check("% is doubled, so neither format reads it as a code",
+              cli._unit_word("/a%h") == "/a%%h" and cli._desktop_word("/a%h") == "/a%%h")
+        check("desktop entries quote what they run",
+              'Exec="' in desktop and 'indicator.py"' in autostart)
+
+        if shutil.which("systemd-analyze"):
+            file = Path(tmp) / "ai-memory-quoting.service"
+            file.write_text(unit)
+            r = subprocess.run(["systemd-analyze", "verify", str(file)],
+                               capture_output=True, text=True)
+            bad = [l for l in r.stderr.splitlines() if "ai-memory-quoting" in l]
+            check("systemd accepts the unit", not bad, "; ".join(bad))
+        else:
+            print("  SKIPPED  no systemd-analyze")
+
+        # GLib is what a desktop uses to start these; launch them for real
+        launcher = ("import sys; from gi.repository import Gio, GLib; "
+                    "Gio.DesktopAppInfo.new_from_filename(sys.argv[1]).launch([], None); "
+                    "loop = GLib.MainLoop(); GLib.timeout_add(1000, loop.quit); loop.run()")
+        if cli._has_gi():
+            args = python.parent / "args"
+            for name, text, want in (
+                    ("start", desktop, "-m|ai_memory.cli|start|"),
+                    ("indicator", autostart, f"{root}/ai_memory/desktop/indicator.py|")):
+                file = Path(tmp) / f"{name}.desktop"
+                file.write_text(text)
+                args.unlink(missing_ok=True)
+                r = subprocess.run([cli._system_python(), "-c", launcher, str(file)],
+                                   capture_output=True, text=True, timeout=30)
+                got = args.read_text() if args.exists() else ""
+                check(f"the {name} entry starts the right program with the right arguments",
+                      got == want, got or r.stderr[-200:])
+        else:
+            print("  SKIPPED  no system python with gi")
+
+
+def run_install_and_uninstall(sh: Path):
+    """install.sh on a throw-away checkout and HOME, with stand-ins for the venv."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, home, other = (Path(tmp) / n for n in ("repo", "home", "other"))
+        log = Path(tmp) / "calls"
+        for folder in (repo / "packaging", repo / ".venv" / "bin", home, other / "ai_memory",
+                       Path(tmp) / "bin"):
+            folder.mkdir(parents=True)
+        shutil.copy(sh, repo / "packaging" / "install.sh")
+        stubs = {repo / ".venv/bin/python": "python", repo / ".venv/bin/ai-memory": "ai-memory",
+                 Path(tmp) / "bin/systemctl": "systemctl"}     # never the real one
+        for path, name in stubs.items():
+            path.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n')
+            path.chmod(0o755)
+        env = dict(os.environ, HOME=str(home), PATH=f"{tmp}/bin{os.pathsep}{os.environ['PATH']}")
+
+        def install(*args):
+            return subprocess.run(["bash", str(repo / "packaging/install.sh"), *args],
+                                  cwd=other, env=env, capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL, timeout=60)
+
+        r = install("--no-autostart")
+        calls = log.read_text()
+        check("install.sh runs from another checkout's directory", r.returncode == 0,
+              r.stderr[-200:])
+        check("...and calls the venv's ai-memory, not a module found in that directory",
+              "ai-memory install-service" in calls and "ai-memory autostart off" in calls
+              and "-m ai_memory" not in calls, calls)
+
+        real_home = os.environ.get("HOME")
+        try:
+            os.environ["HOME"] = str(home)
+            written = cli.install_icons()
+        finally:
+            os.environ["HOME"] = real_home or ""
+        written += [home / ".config/autostart/ai-memory-indicator.desktop",
+                    home / ".config/systemd/user/ai-memory.service",
+                    home / ".local/share/applications/ai-memory.desktop"]
+        for path in written[-3:]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        db = home / ".local/share/ai-memory/memory.db"
+        db.parent.mkdir(parents=True)
+        db.write_text("x")
+        r = install("--uninstall")
+        left = [str(p) for p in written if p.exists()]
+        check("--uninstall succeeds", r.returncode == 0, r.stderr[-200:])
+        check("...removes the unit, both desktop entries and the icons",
+              len(written) == 5 and not left, str(left))
+        check("...and leaves the database", db.exists())
+
+
 def main():
     unit, desktop, autostart = cli._texts()
 
@@ -107,6 +230,8 @@ def main():
         wrote = list(Path(tmp).rglob("ai-memory.*"))
         check("...and writes nothing", not wrote, str(wrote))
 
+    quoting_checks()
+
     sh = Path(HERE) / "packaging" / "install.sh"
     body = sh.read_text()
     # The generated-unit checks above are platform-independent and worth running
@@ -120,6 +245,8 @@ def main():
         check("install.sh --help works without touching anything", r.returncode == 0)
         r = subprocess.run(["bash", str(sh), "--nonsense"], capture_output=True, text=True)
         check("install.sh rejects an unknown option instead of guessing", r.returncode == 2)
+        if sys.platform == "linux":
+            run_install_and_uninstall(sh)
     else:
         print("  SKIPPED  running install.sh -- no bash on this platform")
 

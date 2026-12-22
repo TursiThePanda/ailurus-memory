@@ -128,6 +128,15 @@ def run(src: str, dest_dir: str, keep: int) -> dict:
               "destination": None, "bytes": 0, "records": None, "kept": keep,
               "removed": [], "ok": False, "error": None}
 
+    # Before anything is written or deleted: rotation with keep 0 removed the copy this
+    # very run had just made and still reported success, and a negative number removed
+    # every copy there was.
+    if keep < 1:
+        result["error"] = (f"the number of copies to keep must be at least 1, not {keep}"
+                           " (--keep or AI_MEMORY_BACKUP_KEEP) -- nothing was written"
+                           " or removed")
+        return result
+
     if not Path(src).exists():
         result["error"] = f"no database at {src}"
         return result
