@@ -177,6 +177,27 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("_100 counts as newer than _99",
           removed == ["memory-2020-01-01T000000Z_99.db"])
 
+    # --- two runs in the same second -----------------------------------------
+    # Both copies exist before either run rotates. Comparing the timestamp alone let each
+    # delete the other's, and with keep=1 nothing was left.
+    first, second = "memory-2020-01-01T000000Z.db", "memory-2020-01-01T000000Z_01.db"
+    d = folder("samesecond", first, second)
+    removed = backup.rotate(d, 1, d / first)
+    check("the earlier run leaves the later copy of its second alone",
+          removed == [] and listing(d) == {first, second})
+    removed = backup.rotate(d, 1, d / second)
+    check("...and the later run removes the earlier one, so one copy is left",
+          removed == [first] and listing(d) == {second})
+
+    # --- files next to a removed copy ----------------------------------------
+    old = "memory-2020-01-01T000000Z.db"
+    mine = {f"{old}-before-upgrade", f"{old}-wal.bak", f"{old}-notes.txt"}
+    d = folder("sidefiles", old, f"{old}-wal", f"{old}-shm", f"{old}-journal", *mine,
+               "memory-2020-01-02T000000Z.db")
+    removed = backup.rotate(d, 1, d / "memory-2020-01-02T000000Z.db")
+    check("only SQLite's -wal, -shm and -journal go with a removed copy",
+          removed == [old] and listing(d) == mine | {"memory-2020-01-02T000000Z.db"})
+
     missing = backup.run(str(tmp / "nope.db"), str(dest), keep=3)
     check("a missing source fails loudly", not missing["ok"] and "no database" in missing["error"])
     check("a missing source writes nothing", len(list(dest.glob("memory-*.db"))) == 3)

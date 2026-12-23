@@ -115,19 +115,21 @@ def rotate(dest: Path, keep: int, new: Path) -> list[str]:
     Only names that run() itself produces are counted or deleted. Anything else in the
     folder, such as `memory-before-upgrade.db`, belongs to whoever put it there.
 
-    `new` is never deleted. Copies stamped later than it are left out as well: the clock
-    was wrong either then or now, so their age is unknown.
+    `new` is never deleted. Copies newer than it are left out as well. A higher suffix
+    in the same second is another run's copy: comparing the time alone let two runs
+    delete each other's. A later timestamp means the clock was wrong either then or now,
+    so the age is unknown.
     """
     def age(name: str) -> tuple[str, int] | None:
         m = OWN_NAME.fullmatch(name)
         # the suffix as a number: by name, _100 would sort before _99
         return (m[1], int(m[2] or 0)) if m else None
 
-    stamp = age(new.name)[0]
+    newest = age(new.name)
     older = []
     for p in dest.glob(f"{PREFIX}*{SUFFIX}"):
         key = age(p.name)
-        if key and key[0] <= stamp and p.name != new.name and p.is_file():
+        if key and key <= newest and p.name != new.name and p.is_file():
             older.append((key, p))
     older.sort()
     dropped = []
@@ -135,10 +137,11 @@ def rotate(dest: Path, keep: int, new: Path) -> list[str]:
         try:
             old.unlink()
             dropped.append(old.name)
-            # sweep any -wal/-shm left beside it by an older version, or by a tool that
-            # opened the copy without immutable=1
-            for extra in dest.glob(f"{old.name}-*"):
-                extra.unlink(missing_ok=True)
+            # sweep what SQLite may have left beside it, from an older version or a tool
+            # that opened the copy without immutable=1. By exact name: anything else
+            # called <copy>-something is somebody's own file.
+            for side in ("-wal", "-shm", "-journal"):
+                (dest / (old.name + side)).unlink(missing_ok=True)
         except OSError as e:
             print(f"warning: could not remove {old.name}: {e}", file=sys.stderr)
     return dropped
