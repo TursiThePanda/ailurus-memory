@@ -22,9 +22,11 @@ Exit code is 0 only if a verified copy landed at the destination.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import sys
@@ -42,8 +44,10 @@ DEFAULT_KEEP = 14
 PREFIX = "memory-"
 SUFFIX = ".db"
 STAMP_FORMAT = "%Y-%m-%dT%H%M%SZ"
-# Exactly the names run() produces: the timestamp, and _NN for a second copy of a second.
-OWN_NAME = re.compile(re.escape(PREFIX) + r"(\d{4}-\d{2}-\d{2}T\d{6}Z)(?:_(\d{2,}))?"
+# Exactly the names run() produces: the timestamp, and _01, _02 ... _10 ... for further
+# copies of that second. Never _00 or _001: such a file was named by hand.
+OWN_NAME = re.compile(re.escape(PREFIX)
+                      + r"(\d{4}-\d{2}-\d{2}T\d{6}Z)(?:_(0[1-9]|[1-9]\d+))?"
                       + re.escape(SUFFIX))
 
 
@@ -147,6 +151,58 @@ def rotate(dest: Path, keep: int, new: Path) -> list[str]:
     return dropped
 
 
+def next_number(dest: Path, stamp: str) -> int:
+    """The number for another copy made in the second `stamp`; 0 is the plain name.
+
+    Higher than every number present, not merely unused: rotation frees up low numbers,
+    so "first gap" would hand a brand-new backup an old number (_02 next to a surviving
+    _07) and the next rotation would delete the newest file first. Numbering restarts
+    only once every copy of that second is gone.
+    """
+    used = [-1]
+    for p in dest.glob(f"{PREFIX}{stamp}*{SUFFIX}"):
+        tail = p.name[len(PREFIX) + len(stamp):-len(SUFFIX)]
+        numbered = tail.startswith("_") and tail[1:].isdigit()
+        used.append(int(tail[1:]) if numbered else 0)
+    return max(used) + 1
+
+
+def publish(part: Path, dest: Path, stamp: str) -> Path:
+    """Give the finished copy `part` a name no other run has, and return it.
+
+    A rename replaces whatever already has the target name, so two runs in the same
+    second must not both rename to it. A run first claims the name by creating a lock
+    file with O_EXCL, which also works on NFS and SMB shares; hard links, the other
+    usual way, often do not. The claim is a separate file so that no empty file ever
+    carries the name of a backup.
+
+    A run that was killed here leaves its lock behind. That only makes later runs of
+    the same second skip the number.
+    """
+    number = next_number(dest, stamp)
+    while True:
+        tail = f"_{number:02d}" if number else ""
+        final = dest / f"{PREFIX}{stamp}{tail}{SUFFIX}"
+        lock = dest / f".{final.name}.lock"
+        try:
+            lock.open("xb").close()
+        except FileExistsError:
+            number += 1
+            continue
+        try:
+            # Looked up again under the lock: another run may have taken this name,
+            # or a later one, and released its lock since the first look.
+            free = next_number(dest, stamp)
+            if free <= number:
+                os.replace(part, final)
+                return final
+            number = free
+        finally:
+            # best effort: a lock that stays must not turn a good copy into a failure
+            with contextlib.suppress(OSError):
+                lock.unlink()
+
+
 def run(src: str, dest_dir: str, keep: int) -> dict:
     started = datetime.now(timezone.utc)
     result = {"started": started.isoformat(timespec="seconds"), "source": src,
@@ -179,31 +235,6 @@ def run(src: str, dest_dir: str, keep: int) -> dict:
         result["error"] = f"{dest} is not writable — is the NAS mounted read-only?"
         return result
 
-    # Second-resolution keeps the filename readable, but two runs inside the same
-    # second would then collide and silently overwrite — which quietly breaks `keep`
-    # (you ask for 14 copies and get 13). A suffix costs nothing and makes every run
-    # produce exactly one new file.
-    stamp = started.strftime(STAMP_FORMAT)
-    final = dest / f"{PREFIX}{stamp}{SUFFIX}"
-    # Zero-padded so that a listing shows the copies in order.
-    #
-    # It must also be higher than every suffix already present, not merely unused:
-    # rotation frees up low numbers, so "first gap" would hand a brand-new backup an
-    # old number (_02 next to a surviving _07) and the next rotation would delete the
-    # newest file first.
-    # The test is "does anything with this timestamp already exist", not "is this
-    # exact name free". After a rotation the plain name can be free while _01.._03
-    # survive; taking it back would again produce a new file that counts as older than
-    # those. Numbering only restarts once every copy of that second is gone.
-    same = list(dest.glob(f"{PREFIX}{stamp}*{SUFFIX}"))
-    if same:
-        used = [0]
-        for p in same:
-            tail = p.name[len(PREFIX) + len(stamp):-len(SUFFIX)]
-            if tail.startswith("_") and tail[1:].isdigit():
-                used.append(int(tail[1:]))
-        final = dest / f"{PREFIX}{stamp}_{max(used) + 1:02d}{SUFFIX}"
-
     with tempfile.TemporaryDirectory(prefix="ai-memory-backup-") as tmp:
         staged = Path(tmp) / "memory.db"
         try:
@@ -220,14 +251,19 @@ def run(src: str, dest_dir: str, keep: int) -> dict:
         result["bytes"] = staged.stat().st_size
 
         # onto the NAS under a temporary name, then rename: an interrupted transfer
-        # leaves a .part file rather than a truncated backup that looks legitimate
-        part = dest / f".{final.name}.part"
+        # leaves a .part file rather than a truncated backup that looks legitimate.
+        # The temporary name is this run's alone. With one shared by two runs of the same
+        # second, one of them renamed it while the other was still writing into it.
+        # Not tempfile.mkstemp(): that creates the file 0600, and the copy would keep it.
+        stamp = started.strftime(STAMP_FORMAT)
+        part = dest / f".{PREFIX}{stamp}.{secrets.token_hex(8)}.part"
         try:
             shutil.copyfile(staged, part)
-            os.replace(part, final)
+            final = publish(part, dest, stamp)
         except OSError as e:
             result["error"] = f"could not write to {dest}: {e}"
-            part.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                part.unlink(missing_ok=True)
             return result
 
     result["destination"] = str(final)

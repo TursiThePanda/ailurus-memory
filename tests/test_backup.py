@@ -13,10 +13,12 @@ import sys as _sys
 # this, running a test file directly puts tests/ on sys.path instead of the project.
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from ai_memory.features import backup
@@ -188,6 +190,110 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     removed = backup.rotate(d, 1, d / second)
     check("...and the later run removes the earlier one, so one copy is left",
           removed == [first] and listing(d) == {second})
+
+    # Run B starts while run A is halfway through writing, in the same second. With one
+    # .part name between them A renamed the file B was still writing into, and B's
+    # failure left that truncated file as A's "successful" backup.
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2020, 1, 1, tzinfo=tz)
+
+    real_copyfile, real_replace = shutil.copyfile, os.replace
+
+    def during(d: Path, fail_second: bool) -> tuple[dict, dict]:
+        """Run A, with run B started while A is about to rename its finished copy."""
+        results: list[dict] = []
+
+        def replace(src, dst):
+            os.replace = real_replace
+            if fail_second:
+                def broken(source, target):
+                    Path(target).write_bytes(Path(source).read_bytes()[:100])
+                    raise OSError("disk full")
+                shutil.copyfile = broken
+            results.append(backup.run(str(db), str(d), keep=1))
+            shutil.copyfile = real_copyfile
+            real_replace(src, dst)
+
+        os.replace = replace
+        try:
+            first_run = backup.run(str(db), str(d), keep=1)
+        finally:
+            os.replace, shutil.copyfile = real_replace, real_copyfile
+        return first_run, results[0]
+
+    def parts(d: Path) -> list[str]:
+        """The .part name each of two overlapping runs writes to."""
+        seen: list[str] = []
+
+        def copy(source, target):
+            seen.append(Path(target).name)
+            if len(seen) == 1:
+                backup.run(str(db), str(d), keep=3)
+            return real_copyfile(source, target)
+
+        shutil.copyfile = copy
+        try:
+            backup.run(str(db), str(d), keep=3)
+        finally:
+            shutil.copyfile = real_copyfile
+        return seen
+
+    backup.datetime = Frozen
+    try:
+        seen = parts(folder("parts"))
+        check("two runs of one second write to different temporary files",
+              len(seen) == 2 and seen[0] != seen[1])
+
+        d = folder("broken")
+        a, b = during(d, fail_second=True)
+        check("a run that fails does not damage the other run's copy",
+              a["ok"] and not b["ok"] and backup.verify(Path(a["destination"]))[0])
+        check("...and leaves nothing of its own behind",
+              a["ok"] and listing(d) == {Path(a["destination"]).name})
+
+        d = folder("both")
+        a, b = during(d, fail_second=False)
+        check("two successful runs do not end up on the same name",
+              a["ok"] and b["ok"] and a["destination"] != b["destination"])
+        check("...and no lock or .part file stays",
+              all(n.startswith("memory-") and n.endswith(".db") for n in listing(d)))
+
+        # Run B does all its work after A has looked for a free number and before A
+        # claims it. A has to look again, or it renames onto B's finished copy.
+        real_next = getattr(backup, "next_number", None)
+        d, others = folder("late"), []
+
+        def stale_look(dest_, stamp):
+            number = real_next(dest_, stamp)
+            backup.next_number = real_next
+            others.append(backup.run(str(db), str(d), keep=3))
+            return number
+
+        if real_next:
+            backup.next_number = stale_look
+            res = backup.run(str(db), str(d), keep=3)
+        check("a name taken since it was looked up is not taken again",
+              bool(others) and res["ok"] and res["destination"] != others[0]["destination"]
+              and len(listing(d)) == 2)
+
+        # somebody else's claim, as a run that was killed would leave it
+        held = ".memory-2020-01-01T000000Z.db.lock"
+        d = folder("stale", held)
+        res = backup.run(str(db), str(d), keep=1)
+        check("a claimed name is skipped",
+              res["ok"] and listing(d) == {held, "memory-2020-01-01T000000Z_01.db"})
+    finally:
+        backup.datetime = datetime
+
+    # --- names run() never makes ---------------------------------------------
+    by_hand = {f"memory-2020-01-01T000000Z_{n}.db" for n in ("0", "00", "001", "010")}
+    own = {f"memory-2020-01-01T000000Z{n}.db" for n in ("", "_01", "_09", "_10", "_100")}
+    d = folder("numbers", *by_hand, *own, "memory-2020-01-02T000000Z.db")
+    removed = backup.rotate(d, 1, d / "memory-2020-01-02T000000Z.db")
+    check("_00, _001 and the like are not counted or deleted; _01 to _100 are",
+          set(removed) == own and listing(d) == by_hand | {"memory-2020-01-02T000000Z.db"})
 
     # --- files next to a removed copy ----------------------------------------
     old = "memory-2020-01-01T000000Z.db"
