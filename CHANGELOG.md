@@ -22,6 +22,9 @@ private repository; their entries are summaries of its history.
   `memory-*.db` file, such as `memory-before-upgrade.db`. Only files named the way the
   backup names them are now counted and deleted, the new copy is never removed, and copies
   dated later than it are left alone.
+- Two backups made in the same second could delete each other's copy, with `--keep 1`
+  leaving none. Removing old backups also no longer deletes your own files named like
+  `memory-<time>.db-something`; only `-wal`, `-shm` and `-journal` go with a removed copy.
 - An `AI_MEMORY_BACKUP_KEEP` that is empty or not a number ended in a traceback, also when
   starting the admin web. The backup command now says what is wrong.
 - `./packaging/install.sh` run from the folder of another checkout executed that
