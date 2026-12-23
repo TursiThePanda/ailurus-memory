@@ -25,6 +25,10 @@ private repository; their entries are summaries of its history.
 - Two backups made in the same second could delete each other's copy, with `--keep 1`
   leaving none. Removing old backups also no longer deletes your own files named like
   `memory-<time>.db-something`; only `-wal`, `-shm` and `-journal` go with a removed copy.
+- **Two backups made in the same second wrote to one temporary file.** If one of them then
+  failed, the other could report success for a truncated copy and remove the older ones.
+  Each run now writes to its own file and gets its own name. Files ending `_00` or `_001`
+  are no longer taken for backups and removed: the backup never names a file like that.
 - An `AI_MEMORY_BACKUP_KEEP` that is empty or not a number ended in a traceback, also when
   starting the admin web. The backup command now says what is wrong.
 - `./packaging/install.sh` run from the folder of another checkout executed that
