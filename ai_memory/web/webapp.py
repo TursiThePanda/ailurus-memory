@@ -12,6 +12,7 @@ Passphrase: env AI_MEMORY_PASSPHRASE / systemd-ask-password / prompt.
 from __future__ import annotations
 
 import base64
+from contextvars import ContextVar
 from functools import lru_cache
 import html
 import os
@@ -22,13 +23,13 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import (FileResponse, HTMLResponse, RedirectResponse,
                                  Response)
@@ -45,12 +46,13 @@ from ai_memory.features import instructions as ai_instructions
 from ai_memory.core import keystore
 from ai_memory.features import clock
 from ai_memory.features import lint
+from ai_memory.features import namespaces
 from ai_memory.features import reminders
 from ai_memory.features.sections import FULL_READ_LIMIT
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.server import netconf
-from ai_memory.web.i18n import LANGS, get_lang, set_lang, t
+from ai_memory.web.i18n import DEFAULT_LANG, LANGS, get_lang, set_lang, t
 from ai_memory.core import paths
 from ai_memory.core.store import PERMS, SecureStore, slugify
 from ai_memory.core.unlock import get_passphrase
@@ -59,30 +61,11 @@ DB = str(paths.db_path())
 STORE: SecureStore | None = None
 
 CSS = """
-/* Ailurus Memory -- warm palette taken from the red-panda logo. One inline sheet, no
-   web fonts, no CDN: the admin web must work offline and under a strict CSP. */
-:root{
-  color-scheme:light dark;
-  --bg:#faf7f2; --fg:#1f1a17; --muted:#7a6f66;
-  --border:#e8e0d4; --surface:#ffffff; --surface2:#f4efe7;
-  --accent:#ff8101; --accent-fg:#fff; --accent-soft:#fff1e0; --deep:#800101;
-  --link:#c25e00; --danger:#c0261d; --ok:#2f8f4e; --ok-soft:#e6f4ea;
-  --warn:#8a6100; --warn-soft:#fff4dc;
-  --key-bg:#fff8e6; --key-border:#f0c070; --key-fg:#1f1a17;
-  --shadow:0 1px 2px rgba(60,30,10,.06),0 4px 16px rgba(60,30,10,.06);
-  --radius:12px;
-}
-@media (prefers-color-scheme:dark){
-  :root{
-    --bg:#171412; --fg:#efe8e1; --muted:#a3978c;
-    --border:#3a332d; --surface:#211d1a; --surface2:#2a2521;
-    --accent:#ff8f1f; --accent-fg:#1a0d00; --accent-soft:#3a2510; --deep:#ff9c8a;
-    --link:#ffb061; --danger:#ff7a6e; --ok:#6fd08f; --ok-soft:#1d3324;
-    --warn:#e8b84a; --warn-soft:#3a2c12;
-    --key-bg:#2b2310; --key-border:#8a6a20; --key-fg:#f6dfa8;
-    --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.25);
-  }
-}
+/* Ailurus Memory. One inline sheet, no web fonts, no CDN: the admin web must work
+   offline and under a strict CSP.
+   Neutral greys carry the page. Colour means something: orange (the logo's) marks where
+   you are and what is focused, green / yellow / red are success / warning / error. */
+/*PALETTE*/
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
      color:var(--fg);background:var(--bg)}
@@ -100,7 +83,25 @@ header .in{max-width:1100px;margin:0 auto;padding:.55rem 1.2rem;display:flex;
 nav{display:flex;gap:.2rem;flex:1;flex-wrap:wrap}
 nav a{color:var(--muted);padding:.38rem .75rem;border-radius:8px;font-weight:500}
 nav a:hover{background:var(--surface2);color:var(--fg);text-decoration:none}
-nav a.here{background:var(--accent-soft);color:var(--accent)}
+nav a.here{background:var(--surface2);color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent)}
+.subnav{display:flex;gap:.2rem;flex-wrap:wrap;margin:0 0 1.2rem;border-bottom:1px solid var(--border)}
+.subnav a{color:var(--muted);padding:.4rem .8rem;font-weight:500;border-bottom:2px solid transparent;
+          margin-bottom:-1px}
+.subnav a:hover{color:var(--fg);text-decoration:none}
+.subnav a.here{color:var(--fg);border-bottom-color:var(--accent)}
+.jump{display:flex;gap:.4rem 1rem;flex-wrap:wrap;margin:0 0 1.2rem}
+h2.group{font-size:1.1rem;margin:2rem 0 .7rem;scroll-margin-top:5rem}
+section.card h3[id]{scroll-margin-top:5rem}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;margin:0 0 1.5rem}
+.tile{display:block;background:var(--surface);border:1px solid var(--border);
+      border-radius:var(--radius);padding:.9rem 1.1rem;color:var(--fg);box-shadow:var(--shadow)}
+a.tile:hover{border-color:var(--muted);text-decoration:none}
+.tile b{display:block;font-size:1.45rem;letter-spacing:-.02em;overflow-wrap:anywhere}
+.tile span{color:var(--muted);font-size:.88rem}
+.switches{display:flex;gap:.35rem;align-items:center}
+.switches select{border-color:var(--border);font-size:.85rem;padding:.25rem .4rem;margin:0}
+table.matrix th{text-transform:none;letter-spacing:0;font-size:.85rem;white-space:nowrap}
+table.matrix td{white-space:nowrap}
 .tools{display:flex;gap:.5rem;align-items:center;color:var(--muted);font-size:.88rem}
 main{max-width:1100px;margin:0 auto;padding:1.4rem 1.2rem 4rem}
 /* the memory list: name, description, tags, updated -- wide so the description shows */
@@ -132,7 +133,7 @@ tbody tr:hover>td{background:var(--surface2)}
 code{font:.85rem ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface2);
      padding:.08rem .35rem;border-radius:5px;word-break:break-all}
 input,select{font:inherit;color:var(--fg);background:var(--surface);
-             border:1px solid var(--border);border-radius:9px;padding:.45rem .65rem;margin:.15rem 0;
+             border:1px solid var(--field);border-radius:9px;padding:.45rem .65rem;margin:.15rem 0;
              max-width:100%}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);
              box-shadow:0 0 0 3px var(--accent-soft)}
@@ -146,12 +147,15 @@ section.card .row>div input{width:100%}
 .row label,section.card form>label:not(.switch){display:block;font-weight:600;margin:.7rem 0 .2rem}
 label.switch{display:flex;gap:.5rem;align-items:center;margin:.8rem 0 .2rem;font-weight:500}
 button{font:inherit;font-size:.9rem;font-weight:600;padding:.48rem .95rem;cursor:pointer;
-       background:var(--surface);color:var(--fg);border:1px solid var(--border);
+       background:var(--surface);color:var(--fg);border:1px solid var(--field);
        border-radius:9px;margin:.15rem .2rem .15rem 0}
 button:hover{border-color:var(--muted)}
-form button:not([type=button]):not(.danger):not(.ghost):not(.linkbtn):not(.expander),button.primary{
-       background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
-form button:not([type=button]):not(.danger):not(.ghost):not(.linkbtn):not(.expander):hover{filter:brightness(1.06)}
+/* the main button of a form is filled; one that repeats in every table row, or sits beside
+   the main one (form.inline), is not -- a page of filled buttons has no main button */
+form:not(.inline) button:not([type=button]):not(.danger):not(.ghost):not(.linkbtn),button.primary{
+       background:var(--btn);border-color:var(--btn);color:var(--btn-fg)}
+form:not(.inline) button:not([type=button]):not(.danger):not(.ghost):not(.linkbtn):hover{opacity:.88}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button.ghost{background:transparent;font-weight:500;color:var(--muted)}
 button.linkbtn{background:none;border:none;padding:0;margin:0;color:var(--link);
                font-weight:500;font-size:inherit}
@@ -175,16 +179,17 @@ pre{white-space:pre-wrap;background:var(--surface2);border:1px solid var(--borde
 .inline{display:inline;margin-right:.2rem}
 dialog{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);
   color:var(--fg);box-shadow:var(--shadow);padding:1.2rem 1.4rem;width:min(36rem,calc(100% - 2rem))}
-dialog::backdrop{background:rgba(20,10,5,.5)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
 dialog h3{margin-top:0}
 dialog input:not([type=checkbox]):not([type=file]){width:100%}
 dialog .actions{display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem;flex-wrap:wrap}
 dialog .actions form{margin:0}
 .inline input{width:9rem}
-a.tag{display:inline-block;background:var(--accent-soft);color:var(--accent);
+a.tag{display:inline-block;background:var(--surface2);color:var(--fg);
       border-radius:999px;padding:.06rem .6rem;margin:.1rem .2rem .1rem 0;
       font-size:.82rem;font-weight:500;text-decoration:none}
-a.tag:hover{filter:brightness(.97)}
+a.tag:hover{background:var(--accent-soft)}
+tr:hover a.tag,tr.detail a.tag{background:var(--accent-soft)}
 .ok{color:var(--ok)}
 td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
@@ -219,6 +224,31 @@ textarea.editor{width:100%;font-family:ui-monospace,monospace;font-size:.9rem;
 """
 
 
+_LIGHT = """color-scheme:light;
+  --bg:#f5f5f6; --fg:#1b1c1e; --muted:#5f6268;
+  --border:#dcdde0; --field:#8b8e95; --surface:#ffffff; --surface2:#eeeff1;
+  --accent:#d96a00; --accent-soft:#e3e4e7; --btn:#2b2d31; --btn-fg:#ffffff;
+  --link:#a34f00; --danger:#b3261e; --ok:#1e7a3c;
+  --warn:#7d5800; --warn-soft:#fff6dd;
+  --key-bg:#fff6dd; --key-border:#d9b45a; --key-fg:#1b1c1e;
+  --shadow:0 1px 2px rgba(0,0,0,.05);
+  --radius:10px;"""
+_DARK = """color-scheme:dark;
+  --bg:#151617; --fg:#e8e9eb; --muted:#9da0a6;
+  --border:#34363a; --field:#6c7077; --surface:#1e1f21; --surface2:#292b2e;
+  --accent:#ff9a3c; --accent-soft:#3a3d42; --btn:#e2e3e6; --btn-fg:#1b1c1e;
+  --link:#ffb061; --danger:#ff8278; --ok:#6fd08f;
+  --warn:#e8b84a; --warn-soft:#33290f;
+  --key-bg:#2c2510; --key-border:#8a6a20; --key-fg:#f6dfa8;
+  --shadow:none;
+  --radius:10px;"""
+# Follows the system unless the visitor picked one (data-theme on <html>).
+CSS = CSS.replace("/*PALETTE*/", f""":root{{{_LIGHT}}}
+@media (prefers-color-scheme:dark){{:root{{{_DARK}}}}}
+:root[data-theme=light]{{{_LIGHT}}}
+:root[data-theme=dark]{{{_DARK}}}""")
+
+
 def local_time(ts: str, seconds: bool = False) -> str:
     """A stored timestamp (UTC, ISO 8601) as this machine's local time. They used to be
     printed raw, so a Prague user read an export made a minute ago as an hour old --
@@ -236,31 +266,63 @@ def esc(x) -> str:
     return html.escape(str(x))
 
 
+THEMES = {"auto": "Colours: system", "light": "Colours: light", "dark": "Colours: dark"}
+_theme: ContextVar[str] = ContextVar("theme", default="auto")
+_path: ContextVar[str] = ContextVar("path", default="")
+PREFERENCE_AGE = 365 * 86400
+
+
 class LangMiddleware:
-    """Set the language for the whole request from the session (runs after SessionMiddleware)."""
+    """Language and colours for the whole request, and which page it is.
+
+    The two preferences live in cookies of their own, not in the session: that ends after
+    30 idle minutes, and nobody wants to pick their language again at every sign-in."""
 
     def __init__(self, app) -> None:
         self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
-            set_lang(scope.get("session", {}).get("lang"))
+            conn = HTTPConnection(scope)
+            set_lang(conn.cookies.get("aimem_lang"))
+            theme = conn.cookies.get("aimem_theme")
+            _theme.set(theme if theme in THEMES else "auto")
+            _path.set(scope.get("path", ""))
         await self.app(scope, receive, send)
 
 
-def _lang_switch() -> str:
-    cur = get_lang()
-    parts = [(f"<strong>{esc(label)}</strong>" if code == cur
-              else f"<form method=post action='/lang/{code}' class=inline>"
-                   f"<button class=linkbtn>{esc(label)}</button></form>")
-             for code, label in LANGS.items()]
-    return "<span class=lang>" + " · ".join(parts) + "</span>"
+def _switches() -> str:
+    """Language and colours. Each a small form that works without JavaScript too."""
+    def select(action, name, options, current, label):
+        opts = "".join(f"<option value={k}{' selected' if k == current else ''}>{esc(v)}</option>"
+                       for k, v in options.items())
+        return (f"<form method=post action='{action}' class=inline><select name={name}"
+                f" aria-label='{esc(label)}' onchange='this.form.submit()'>{opts}</select>"
+                f"<noscript><button>OK</button></noscript></form>")
+    themes = {k: t(v) for k, v in THEMES.items()}
+    return ("<span class=switches>"
+            + select("/theme", "theme", themes, _theme.get(), t("Colours"))
+            + select("/lang", "lang", LANGS, get_lang(), t("Language")) + "</span>")
+
+
+def _remember(request: Request, cookie: str, value: str) -> RedirectResponse:
+    ref = urlsplit(request.headers.get("referer") or "/")
+    # only the path: the header comes from the browser and must not lead elsewhere
+    back = "/" + ref.path.lstrip("/") + (f"?{ref.query}" if ref.query else "")
+    resp = RedirectResponse(back, status_code=303)
+    resp.set_cookie(cookie, value, max_age=PREFERENCE_AGE, samesite="lax", httponly=True)
+    return resp
 
 
 async def set_language(request: Request):
-    request.session["lang"] = request.path_params["code"]
-    back = request.headers.get("referer") or "/"
-    return RedirectResponse(back, status_code=303)
+    form = await request.form()
+    code = form.get("lang") or request.path_params.get("code", "")
+    return _remember(request, "aimem_lang", code if code in LANGS else DEFAULT_LANG)
+
+
+async def set_theme(request: Request):
+    theme = (await request.form()).get("theme", "")
+    return _remember(request, "aimem_theme", theme if theme in THEMES else "auto")
 
 
 # The red-panda logo (Ailurus is the red panda's genus). The tray keeps its own
@@ -304,18 +366,20 @@ APP_NAME = "Ailurus Memory"
 
 
 def layout(title: str, body: str, banner: str = "", wide: bool = False) -> HTMLResponse:
+    # darkreader-lock: this page has a dark scheme of its own. Without it the Dark Reader
+    # extension repaints the light one, and choosing "light" seems to do nothing.
     fav = favicon_href()
     icon = app_icon()
     head = "" if title == t("Sign in") else (
         f"<header><div class=in><span class=brand>{icon}<span>{APP_NAME}</span>"
         f"<span class=ver>{esc(__version__)}</span></span>"
-        f"<nav>{_nav_links(title)}</nav>"
-        f"<span class=tools>{_lang_switch()}{_logout_button()}</span></div></header>")
-    return HTMLResponse(f"""<!doctype html><html lang={get_lang()}><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><title>{esc(title)} – {APP_NAME}</title>
+        f"<nav>{_nav_links()}</nav>"
+        f"<span class=tools>{_switches()}{_logout_button()}</span></div></header>")
+    return HTMLResponse(f"""<!doctype html><html lang={get_lang()} data-theme={_theme.get()}><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><meta name=darkreader-lock><title>{esc(title)} – {APP_NAME}</title>
 {f'<link rel=icon href="{fav}">' if fav else ''}
 <style>{CSS}</style></head><body>
-{head}<main{" class=wide" if wide else ""}>{update_banner() if head else ""}{banner}{body}</main></body></html>""")
+{head}<main{" class=wide" if wide else ""}>{update_banner() if head else ""}{banner}{_subnav() if head else ""}{body}</main></body></html>""")
 
 
 def cards(body: str) -> str:
@@ -325,18 +389,40 @@ def cards(body: str) -> str:
     return head + "".join(f"<section class=card><h3{p}</section>" for p in parts)
 
 
-def _nav_links(title: str) -> str:
-    """The navigation, with the current page marked. `title` is what identifies it --
-    layout() is called from thirty places and does not see the request, and threading one
-    through all of them to underline a word would be a poor trade."""
-    items = ((("/", "Overview"), ("/memories", "Memory"), ("/tags", "Tags"),
-              ("/instructions", "AI instructions"), ("/passphrase", "Password"),
-              ("/settings", "Settings")))
+# What belongs together: (heading, ((page, label, other addresses of that page), ...)).
+# The first page is where the heading leads; more than one gives a second row of links.
+NAV = (
+    ("Overview", (("/", "Overview", ()),)),
+    ("Memory", (("/memories", "All records", ("/memory",)),
+                ("/namespaces", "Namespaces", ("/namespace",)), ("/tags", "Tags", ()))),
+    ("Agents", (("/agents", "Agents and permissions", ()),
+                ("/instructions", "AI instructions", ()))),
+    ("Upkeep", (("/upkeep", "Problems found", ()), ("/reminders", "Reminders", ()))),
+    ("Settings", (("/settings", "Settings", ()), ("/passphrase", "Password", ()))),
+)
+
+
+def _on(page: str, others: tuple) -> bool:
+    path = _path.get()
+    return any(path == p or (p != "/" and path.startswith(p + "/")) for p in (page, *others))
+
+
+def _nav_links() -> str:
+    """The navigation, with the current section marked (by the request's address)."""
     out = []
-    for href, label in items:
-        here = " class=here" if t(label) == title else ""
-        out.append(f'<a href="{href}"{here}>{esc(t(label))}</a>')
+    for heading, pages in NAV:
+        here = " class=here" if any(_on(p, more) for p, _, more in pages) else ""
+        out.append(f'<a href="{pages[0][0]}"{here}>{esc(t(heading))}</a>')
     return "".join(out)
+
+
+def _subnav() -> str:
+    for _, pages in NAV:
+        if len(pages) > 1 and any(_on(p, more) for p, _, more in pages):
+            return "<div class=subnav>" + "".join(
+                f"<a href='{p}'{' class=here' if _on(p, more) else ''}>{esc(t(label))}</a>"
+                for p, label, more in pages) + "</div>"
+    return ""
 
 
 def _logout_button() -> str:
@@ -495,10 +581,7 @@ async def login(request: Request):
         if await run_in_threadpool(STORE.verify_master, form.get("password", "")):
             _login_fails.pop(who, None)
             _audit("admin login OK", who)
-            lang = request.session.get("lang")
             request.session.clear()  # a fresh session on login: no fixation
-            if lang:
-                request.session["lang"] = lang
             request.session.update(auth=True, seen=time.time())
             return RedirectResponse("/", status_code=303)
         _login_failed(who)
@@ -519,64 +602,227 @@ def _login_form(request: Request) -> str:
             f'{csrf_field(request)}<label>{esc(t("Master passphrase:"))}</label>'
             f'<input type=password name=password autofocus>'
             f'<button type=submit>{esc(t("Sign in "))}</button></form>'
-            f'<p class=muted>{esc(t("Your address"))}: <code>{esc(_client(request))}</code></p></div>')
+            f'<p class=muted>{esc(t("Your address"))}: <code>{esc(_client(request))}</code></p>'
+            f'{_switches()}</div>')
 
 
 async def logout(request: Request):
-    lang = request.session.get("lang")  # the language choice survives logout
     request.session.clear()
-    if lang:
-        request.session["lang"] = lang
     return RedirectResponse("/login", status_code=303)
 
 
-# ---------- dashboard ----------
+# ---------- overview ----------
+def _tile(value, label: str, href: str = "", cls: str = "") -> str:
+    inner = f"<b{f' class={cls}' if cls else ''}>{esc(value)}</b><span>{esc(label)}</span>"
+    return f"<a class=tile href='{href}'>{inner}</a>" if href else f"<div class=tile>{inner}</div>"
+
+
 async def dashboard(request: Request):
+    """How the memory is doing, and nothing to operate: that lives in the sections."""
+    if not authed(request):
+        return RedirectResponse("/login", status_code=303)
+    records = STORE.list()
+    spaces = {m["namespace"] for m in records}
+    cfg = export.config(STORE)
+    if cfg.get("last_error"):
+        backup_tile = _tile(t("failed"), t("last export"), "/settings#backup", "danger")
+    elif cfg.get("last_run"):
+        backup_tile = _tile(local_time(cfg["last_run"]), t("last export"), "/settings#backup")
+    else:
+        backup_tile = _tile(t("never"), t("last export"), "/settings#backup", "warn")
+    tiles = (_tile(len(records), t("records"), "/memories")
+             + _tile(len(spaces), t("namespaces"), "/namespaces")
+             + _tile(len(STORE.list_agents()), t("agents"), "/agents")
+             + backup_tile)
+    recent = "".join(
+        f"<tr><td class=date>{esc(local_time(h['ts']))}</td>"
+        f"<td class=name>{_record_link_if_live(h, records)}</td>"
+        f"<td>{esc(t(h['action']))}</td><td>{esc(h['agent'])}</td>"
+        f"<td class=muted>{esc(h.get('note', ''))}</td></tr>"
+        for h in STORE.audit(limit=12))
+    body = (f"<h2>{esc(t('Overview'))}</h2><div class=tiles>{tiles}</div>{_upkeep_line()}"
+            f"<h3>{esc(t('Recent changes'))}</h3><div class=tablewrap><table><thead><tr>"
+            f"<th>{esc(t('when'))}</th><th>{esc(t('record'))}</th><th>{esc(t('action'))}</th>"
+            f"<th>{esc(t('who'))}</th><th>{esc(t('why'))}</th></tr></thead><tbody>"
+            + (recent or f"<tr><td colspan=5>{esc(t('(empty so far)'))}</td></tr>")
+            + "</tbody></table></div>")
+    return layout(t("Overview"), body, banner=backup_banner())
+
+
+def _record_link_if_live(h: dict, records: list[dict]) -> str:
+    ref = f"{h['namespace']}/{h['name']}"
+    if any(m["namespace"] == h["namespace"] and m["name"] == h["name"] for m in records):
+        return _record_links([ref])
+    return f"<span class=muted>{esc(ref)}</span>"
+
+
+# ---------- agents and permissions ----------
+async def agents_page(request: Request):
     if not authed(request):
         return RedirectResponse("/login", status_code=303)
     agents = STORE.list_agents()
     rows = ""
+    rotate_warn = t("The current key stops working at once. Issue a new one for")
     for a in agents:
-        perms = ", ".join(f"{esc(k)}={esc(v)}" for k, v in a["permissions"].items())
-        rows += (f"<tr><td>{esc(a['name'])}</td><td>{perms}</td><td>{esc(local_time(a['created'])[:10])}</td>"
-                 f"<td><form method=post action='/agents/rotate' style='display:inline'>"
+        rows += (f"<tr><td><strong>{esc(a['name'])}</strong></td>"
+                 f"<td class=date>{esc(local_time(a['created'])[:10])}</td>"
+                 f"<td class=date><form method=post action='/agents/rotate' class=inline "
+                 f"onsubmit=\"return confirm('{esc(rotate_warn)} {esc(a['name'])}?')\">"
                  f"{csrf_field(request)}<input type=hidden name=name value='{esc(a['name'])}'>"
                  f"<button>{esc(t('Rotate key'))}</button></form> "
-                 f"<form method=post action='/agents/delete' style='display:inline' "
+                 f"<form method=post action='/agents/delete' class=inline "
                  f"onsubmit=\"return confirm('{esc(t('Delete agent'))} {esc(a['name'])}?')\">"
                  f"{csrf_field(request)}<input type=hidden name=name value='{esc(a['name'])}'>"
                  f"<button class=danger>{esc(t('Delete'))}</button></form></td></tr>")
-    counts = {}
-    for m in STORE.list():
-        counts[m["namespace"]] = counts.get(m["namespace"], 0) + 1
-    ns_rows = "".join(f"<tr><td><a href='/memories?ns={esc(k)}'>{esc(k)}</a></td><td>{v}</td></tr>"
-                      for k, v in sorted(counts.items())) \
-        or f"<tr><td colspan=2>{esc(t('(empty so far)'))}</td></tr>"
     perm_opts = "".join(f"<option value={p}>{p}</option>" for p in PERMS)
-    matrix = _perm_matrix(request, agents, sorted(counts))
-
-    body = f"""{_upkeep_line()}
-<h2>{esc(t("Agents and keys"))}</h2>
-<table><tr><th>{esc(t("Agent"))}</th><th>{esc(t("Permissions"))}</th><th>{esc(t("Created"))}</th><th></th></tr>
-{rows or f'<tr><td colspan=4>{esc(t("(none)"))}</td></tr>'}</table>
+    # permissions on a name without records too: a "none" somebody set must be visible
+    shown = [ns for ns, info in STORE.namespaces().items() if info["records"] or info["set"]]
+    body = f"""<h2>{esc(t("Agents and keys"))}</h2>
+<table><tr><th>{esc(t("Agent"))}</th><th>{esc(t("Created"))}</th><th></th></tr>
+{rows or f'<tr><td colspan=3>{esc(t("(none)"))}</td></tr>'}</table>
 
 <div class=card><h3>{esc(t("New agent"))}</h3>
 <form method=post action="/agents/create">{csrf_field(request)}
-{esc(t("Name:"))} <input name=name required> &nbsp;
-<small>{esc(t("(default permissions: own=rw, shared=rw, others=r)"))}</small>
-<button>{esc(t("Create + issue key"))}</button></form></div>
+{esc(t("Name:"))} <input name=name required>
+<button>{esc(t("Create + issue key"))}</button><br>
+<small>{esc(t("(default permissions: own=rw, shared=rw, others=r)"))}</small></form></div>
 
-{matrix}
+{_perm_matrix(request, agents, shown)}
 
 <details><summary>{esc(t("Set a single permission manually (also for a namespace that does not exist yet)"))}</summary>
 <form method=post action="/agents/perm">{csrf_field(request)}
 {esc(t("agent"))} <input name=name required> {esc(t("on namespace"))} <input name=namespace required>
 = <select name=perm>{perm_opts}</select> <button>{esc(t("Save"))}</button></form></details>
-
-<h2>{esc(t("Namespaces"))}</h2>
-<table><tr><th>{esc(t("Namespace"))}</th><th>{esc(t("Records"))}</th></tr>{ns_rows}</table>
 """
-    return layout(t("Overview"), body, banner=backup_banner())
+    return layout(t("Agents and permissions"), body, wide=len(shown) + len(agents) > 7)
+
+
+# ---------- namespaces ----------
+def _access(ns: str, agents: list[dict]) -> str:
+    """Who can use a namespace, in words: 'read and write: A, B; read: C'."""
+    rw = [a["name"] for a in agents if STORE.can(a["name"], ns, "w")]
+    ro = [a["name"] for a in agents
+          if STORE.can(a["name"], ns, "r") and a["name"] not in rw]
+    parts = []
+    if rw:
+        parts.append(f"<strong>{esc(t('read and write'))}</strong>: {esc(', '.join(rw))}")
+    if ro:
+        parts.append(f"<strong>{esc(t('read'))}</strong>: {esc(', '.join(ro))}")
+    return "<br>".join(parts) or f"<span class=muted>{esc(t('nobody'))}</span>"
+
+
+async def namespaces_page(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    agents = STORE.list_agents()
+    rows = ""
+    for ns, info in STORE.namespaces().items():
+        if not (info["records"] or info["history"] or info["set"]) and ns != "shared":
+            continue  # only an agent's name so far
+        name = (f"<a href='/memories?ns={quote_plus(ns)}'>{esc(ns)}</a>" if info["records"]
+                else f"<span class=muted>{esc(ns)}</span>")
+        manage = (f"<span class=muted>{esc(t('built in'))}</span>" if ns == "shared" else
+                  f"<a href='/namespace?ns={quote_plus(ns)}'>{esc(t('Rename or delete'))}</a>")
+        rows += (f"<tr><td class=name>{name}</td><td>{info['records']}</td>"
+                 f"<td>{_access(ns, agents)}</td><td>{manage}</td></tr>")
+    flash = request.session.pop("ns_done", None)
+    done = ""
+    if flash:
+        done = (f"<p class=ok>{esc(flash['text'])}</p><p class=muted>"
+                f"{esc(t('The memory as it was before is saved in'))} "
+                f"<code>{esc(flash['snapshot'])}</code></p>")
+    hint = t("A namespace is a group of records with its own permissions. It is created by "
+             "the first record written into it.")
+    body = (f"<h2>{esc(t('Namespaces'))}</h2>{done}<p class=muted>{esc(hint)} "
+            f"<a href='/agents'>{esc(t('Permissions'))}</a></p><div class=tablewrap><table>"
+            f"<tr><th>{esc(t('Namespace'))}</th><th>{esc(t('Records'))}</th>"
+            f"<th>{esc(t('who has access'))}</th><th></th></tr>{rows}</table></div>")
+    return layout(t("Namespaces"), body)
+
+
+async def namespace_page(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    return _namespace_response(request, request.query_params.get("ns", ""))
+
+
+def _namespace_response(request: Request, ns: str, error: str = "") -> HTMLResponse:
+    info = STORE.namespaces().get(ns)
+    if info is None or ns == "shared":
+        return _err(t("There is no such namespace to change."), "/namespaces")
+    err = f"<p class=danger>{esc(error)}</p>" if error else ""
+    warn = ""
+    if info["own"]:
+        warn = t("This is the own namespace of {agents}: a record saved without naming a "
+                 "namespace goes here, so the agent will create it again.").format(
+            agents=", ".join(info["own"]))
+        warn = f"<p class=warn>{esc(warn)}</p>"
+    hidden = f"{csrf_field(request)}<input type=hidden name=ns value='{esc(ns)}'>"
+    empty = not info["records"] and not info["history"]
+    rename = "" if empty else (
+        f"<section class=card><h3>{esc(t('Rename'))}</h3>"
+        f"<p class=muted>{esc(t('Records move with their history, attachments and permissions, and links to them inside the memory are corrected. Text outside the memory that uses the old name (scripts, instructions of an agent) is not: change it yourself.'))}</p>"
+        f"<form method=post action='/namespaces/rename'>{hidden}"
+        f"<label>{esc(t('New name'))}</label><input name=new required autocomplete=off>"
+        f"<p><button>{esc(t('Rename'))}</button></p></form></section>")
+    if empty:
+        text = t("Nothing is stored here. Deleting removes the permissions set for this name.")
+    else:
+        text = t("Deletes all {n} records with their attachments. Their history stays, so an "
+                 "agent can bring a record back, but without its files.").format(n=info["records"])
+    delete = (
+        f"<section class=card><h3>{esc(t('Delete'))}</h3><p class=muted>{esc(text)}</p>"
+        f"<form method=post action='/namespaces/delete'>{hidden}"
+        f"<label>{esc(t('Type the name of the namespace to confirm'))}: <code>{esc(ns)}</code></label>"
+        f"<input name=confirm required autocomplete=off>"
+        f"<p><button class=danger>{esc(t('Delete the namespace'))}</button></p></form></section>")
+    safety = t("Before either of these the whole memory is saved to a file on the server; "
+               "Settings, Import a backup, puts it back.")
+    count = t("{n} records").format(n=info["records"])
+    body = (f"<h2>{esc(ns)}</h2>{err}<p>{esc(count)}</p><p>{_access(ns, STORE.list_agents())}</p>"
+            f"{warn}<p class=muted>{esc(safety)}</p>{rename}{delete}"
+            f"<p><a href='/namespaces'>← {esc(t('back'))}</a></p>")
+    return layout(ns, body)
+
+
+async def rename_namespace(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    form = await request.form()
+    if not await check_csrf(request, form):
+        return _err(t("CSRF token mismatch."), "/namespaces")
+    ns, new = form.get("ns", ""), (form.get("new") or "").strip()
+    if not new:
+        return _namespace_response(request, ns, t("Enter the new name."))
+    try:
+        done = await run_in_threadpool(namespaces.rename, STORE, ns, new)
+    except Exception as e:
+        return _namespace_response(request, ns, str(e))
+    _audit(f"namespace {done['from']} renamed to {done['to']}", _client(request))
+    text = t("{old} is now {new}: {n} records moved, links corrected in {refs}.").format(
+        old=done["from"], new=done["to"], n=done["records"], refs=done["references"])
+    request.session["ns_done"] = {"text": text, "snapshot": done["snapshot"]}
+    return RedirectResponse("/namespaces", 303)
+
+
+async def delete_namespace(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    form = await request.form()
+    if not await check_csrf(request, form):
+        return _err(t("CSRF token mismatch."), "/namespaces")
+    ns = form.get("ns", "")
+    if not ns or (form.get("confirm") or "").strip() != ns:
+        return _namespace_response(request, ns, t("The name does not match; nothing was deleted."))
+    try:
+        done = await run_in_threadpool(namespaces.delete, STORE, ns)
+    except Exception as e:
+        return _namespace_response(request, ns, str(e))
+    _audit(f"namespace {done['namespace']} deleted", _client(request))
+    text = t("{ns} deleted: {n} records, {files} attachments.").format(
+        ns=done["namespace"], n=done["records"], files=done["attachments"])
+    request.session["ns_done"] = {"text": text, "snapshot": done["snapshot"]}
+    return RedirectResponse("/namespaces", 303)
 
 
 SEP = "|"  # separator inside checkbox values (does not occur in agent or namespace names)
@@ -621,7 +867,8 @@ def _perm_matrix(request: Request, agents: list[dict], namespaces: list[str]) ->
     hidden = "".join(f"<input type=hidden name=pair value='{esc(p)}'>" for p in pairs)
     return (f"<div class=card><h3>{esc(t('Permissions'))}</h3>"
             f"<form method=post action='/agents/perms'>{csrf_field(request)}{hidden}"
-            f"<table><tr><th>{esc(t('Agent'))}</th>{head}</tr>{rows}</table>"
+            f"<div class=tablewrap><table class=matrix><tr><th>{esc(t('Agent'))}</th>{head}</tr>"
+            f"{rows}</table></div>"
             f"<p><small><strong>{esc(t('R'))}</strong> {esc(t('= read'))}, "
             f"<strong>{esc(t('W'))}</strong> {esc(t('= write (turning on write turns on read too)'))}. "
             f"<strong>*</strong> {esc(t('column is the default permission for namespaces without '
@@ -658,8 +905,8 @@ async def save_perms(request: Request):
         return layout(t("Error"),
                       "<p class=danger>" + "<br>".join(esc(x) for x in errors) + "</p>"
                       f"<p>{esc(t('Changes saved:'))} {changed}</p>"
-                      f"<p><a href='/'>{esc(t('back'))}</a></p>")
-    return RedirectResponse("/", 303)
+                      f"<p><a href='/agents'>{esc(t('back'))}</a></p>")
+    return RedirectResponse("/agents", 303)
 
 
 async def create_agent(request: Request):
@@ -672,11 +919,11 @@ async def create_agent(request: Request):
     try:
         key = STORE.add_agent(name)
     except Exception as e:
-        return _err(str(e), "/")
+        return _err(str(e), "/agents")
     body = (f"<div class=card><h2>{esc(t('Agent'))} '{esc(name)}' {esc(t('created'))}</h2>"
             f"<p>{esc(t('API key (shown only now — save it and put it into the client):'))}</p>"
             f"<p class=key>{esc(key)}</p>"
-            f"<p><a href='/'>{esc(t('Back to overview'))}</a></p></div>")
+            f"<p><a href='/agents'>{esc(t('Back'))}</a></p></div>")
     return layout(t("New agent"), body)
 
 
@@ -690,11 +937,11 @@ async def rotate_agent(request: Request):
     try:
         key = STORE.rotate_key(name)
     except Exception as e:
-        return _err(str(e), "/")
+        return _err(str(e), "/agents")
     body = (f"<div class=card><h2>{esc(t('New key for'))} '{esc(name)}'</h2>"
             f"<p class=key>{esc(key)}</p>"
             f"<p>{esc(t('The old key stopped working. Update the client.'))}</p>"
-            f"<p><a href='/'>{esc(t('Back'))}</a></p></div>")
+            f"<p><a href='/agents'>{esc(t('Back'))}</a></p></div>")
     return layout(t("Key rotation"), body)
 
 
@@ -707,7 +954,7 @@ async def delete_agent(request: Request):
     name = form.get("name", "")
     STORE.remove_agent(name)
     ai_instructions.forget_agent(STORE, name)
-    return RedirectResponse("/", 303)
+    return RedirectResponse("/agents", 303)
 
 
 async def set_perm(request: Request):
@@ -719,8 +966,8 @@ async def set_perm(request: Request):
     try:
         STORE.set_permission(form.get("name", ""), form.get("namespace", ""), form.get("perm", ""))
     except Exception as e:
-        return _err(str(e), "/")
-    return RedirectResponse("/", 303)
+        return _err(str(e), "/agents")
+    return RedirectResponse("/agents", 303)
 
 
 # ---------- master passphrase change ----------
@@ -982,7 +1229,7 @@ async def memories(request: Request):
     count = t("{n} of {total} records").format(n=len(items), total=len(everything))
     body = (f"<h2>{esc(title)}</h2>"
             f"{_filter_bar(namespaces, types, STORE.known_tags(), ns, type_, tag, q)}"
-            f"<p class=muted>{esc(count)} · <a href='/tags'>{esc(t('Manage tags'))}</a></p>"
+            f"<p class=muted>{esc(count)}</p>"
             f"<div class=tablewrap><table><thead><tr><th></th>{th(t('name'))}"
             f"{th(t('description'), False)}"
             f"{th(t('tags'))}"
@@ -1064,7 +1311,7 @@ async def tags_page(request: Request):
         f"<form method=post action='/tags/delete' class=inline"
         f" onsubmit=\"return confirm('{esc(t('Remove this tag from all records?'))}')\">"
         f"{csrf_field(request)}<input type=hidden name=tag value='{esc(tg)}'>"
-        f"<button type=submit>{esc(t('Delete'))}</button></form></td></tr>"
+        f"<button type=submit class=danger>{esc(t('Delete'))}</button></form></td></tr>"
         for tg, n in known.items()) or f"<tr><td colspan=3>{esc(t('(nothing)'))}</td></tr>"
     hint = t("Renaming onto an existing tag merges the two. Deleting removes the tag "
              "from every record; the records themselves stay.")
@@ -1072,7 +1319,7 @@ async def tags_page(request: Request):
             f"<p class=muted>{esc(hint)}</p>"
             f"<table><tr><th>{esc(t('tag'))}</th><th>{esc(t('records'))}</th>"
             f"<th>{esc(t('actions'))}</th></tr>{rows}</table>"
-            f"<p><a href='/memories'>← {esc(t('back'))}</a></p>")
+            )
     return layout(t("Tags"), body)
 
 
@@ -1389,9 +1636,16 @@ async def upkeep_page(request: Request):
     if not authed(request):
         return RedirectResponse("/login", 303)
     found, _ = await run_in_threadpool(upkeep.open_findings, STORE)
-    rows = []
+    rows, similar = [], []
+    # an overlap is found once from each side; it is one problem
+    found = list({f["id"]: f for f in found}.values())
     for f in sorted(found, key=lambda f: (("safe", "ask_user", "note").index(f["fix"]),
-                                          f["records"])):
+                                          -f.get("score", 0), f["records"])):
+        if f["check"] == "overlap":
+            similar.append(f"<tr><td>{_record_links(f['records'])}</td>"
+                           f"<td>{f['score']:.2f}</td>"
+                           f"<td>{_overrule_form(request, f['id'], 'keep', 'Leave it')}</td></tr>")
+            continue
         rows.append(f"<tr><td>{_record_links(f['records'])}</td>"
                     f"<td>{esc(f['check'])}</td><td>{esc(f['detail'])}</td>"
                     f"<td>{esc(t(FIX_LABELS[f['fix']]))}</td>"
@@ -1400,6 +1654,11 @@ async def upkeep_page(request: Request):
                 f"<th>{esc(t('what is wrong'))}</th><th>{esc(t('who acts'))}</th><th></th>"
                 f"</tr></thead><tbody>{''.join(rows)}</tbody></table>" if rows
                 else f"<p class=ok>{esc(t('Nothing open.'))}</p>")
+    if similar:
+        summary = t("Similar records that may be one subject ({n})").format(n=len(similar))
+        open_tbl += (f"<details><summary>{esc(summary)}</summary><table><thead><tr>"
+                     f"<th>{esc(t('record'))}</th><th>{esc(t('similarity'))}</th><th></th>"
+                     f"</tr></thead><tbody>{''.join(similar)}</tbody></table></details>")
     decided = sorted(upkeep.decisions(STORE).items(), key=lambda kv: kv[1].get("at", ""),
                      reverse=True)
     drows = []
@@ -1622,8 +1881,13 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
 
     body = (
         f"<h2>{esc(t('Settings'))}</h2>"
-        f"{_restore_flash(request)}"
+        f"{_restore_flash(request)}")
+    groups = (("backup", t("Backup")), ("access", t("Access and security")),
+              ("agents", t("What agents may do on their own")), ("app", t("Application")))
+    body += ("<p class=jump>" + "".join(f"<a href='#{k}'>{esc(v)}</a>" for k, v in groups) + "</p>")
+    heading = {k: f"<h2 class=group id={k}>{esc(v)}</h2>" for k, v in groups}
 
+    backup_part = (
         f"<h3>{esc(t('Scheduled export'))}</h3>"
         f"<p class=muted>{esc(export_hint)}</p>"
         f"{status}"
@@ -1664,14 +1928,12 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
         f"<a href='/settings/export/download'><button type=button>"
         f"{esc(t('Download a copy'))}</button></a>"
 
-        f"{_restore_section(request)}"
-        f"{_updates_section(request)}"
-        f"{_upkeep_section(request)}"
-        f"{_reminders_section(request)}"
-        f"<h3>{esc(t('Master passphrase'))}</h3>")
+        f"{_restore_section(request)}")
+    access = (f"<h3>{esc(t('Master passphrase'))}</h3>"
+              f"<p><a href='/passphrase'>{esc(t('Change master passphrase'))}</a></p>")
 
     if not can_remember:
-        body += (f"<p class=muted>{esc(t('This machine has no credential store, so the '
+        access += (f"<p class=muted>{esc(t('This machine has no credential store, so the '
                                         'passphrase cannot be remembered here.'))}"
                  f" ({esc(backend)})</p>")
     elif remembered:
@@ -1680,7 +1942,7 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
               "unattended.") if sys.platform == "darwin" else
             t("The passphrase is remembered in the OS credential store, and the "
               "application starts unattended."))
-        body += (f"<p class=ok>{esc(remembered_text)}</p>"
+        access += (f"<p class=ok>{esc(remembered_text)}</p>"
                  f"<form method=post action='/settings/forget'>{csrf_field(request)}"
                  f"<button type=submit>{esc(t('Forget it and ask me again'))}</button></form>")
     else:
@@ -1688,21 +1950,22 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
                  "it back, so the encryption stops protecting THIS machine. It keeps "
                  "protecting every copy elsewhere -- the share, the offsite backup, a "
                  "stolen disk. Enter the passphrase to confirm.")
-        body += (f"<p class=muted>{esc(warn)}</p>"
+        access += (f"<p class=muted>{esc(warn)}</p>"
                  f"<form method=post action='/settings/remember'>{csrf_field(request)}"
                  f"<input type=password name=passphrase required"
                  f" placeholder='{esc(t('master passphrase'))}'>"
                  f"<button type=submit>{esc(t('Remember on this machine'))}</button></form>")
 
-    body += _network_section(request)
-    body += _tls_section(request)
-    body += _autostart_section(request)
-    body += _installation_section()
+    access += _network_section(request) + _tls_section(request)
+    body += (heading["backup"] + cards(backup_part) + heading["access"] + cards(access)
+             + heading["agents"] + cards(_upkeep_section(request) + _reminders_section(request))
+             + heading["app"] + cards(_updates_section(request) + _autostart_section(request)
+                                      + _installation_section()))
     # Dialogs go OUTSIDE cards(): it splits the page on every <h3>, a dialog's included.
     # The upload dialog exists exactly once -- closed, or open with an error.
     if "id=restore-upload" not in modal:
         modal = _restore_upload_dialog(request, error="", open_=False) + modal
-    return layout(t("Settings"), cards(body) + modal, banner=backup_banner())
+    return layout(t("Settings"), body + modal, banner=backup_banner())
 
 
 # ---------- import a backup (restore) ----------
@@ -2357,8 +2620,15 @@ async def save_agent_instructions(request: Request):
 routes = [
     Route("/login", login, methods=["GET", "POST"]),
     Route("/logout", logout, methods=["POST"]),
+    Route("/lang", set_language, methods=["POST"]),
     Route("/lang/{code}", set_language, methods=["POST"]),
+    Route("/theme", set_theme, methods=["POST"]),
     Route("/", dashboard),
+    Route("/agents", agents_page),
+    Route("/namespaces", namespaces_page),
+    Route("/namespace", namespace_page),
+    Route("/namespaces/rename", rename_namespace, methods=["POST"]),
+    Route("/namespaces/delete", delete_namespace, methods=["POST"]),
     Route("/agents/create", create_agent, methods=["POST"]),
     Route("/agents/rotate", rotate_agent, methods=["POST"]),
     Route("/agents/delete", delete_agent, methods=["POST"]),
@@ -2430,7 +2700,7 @@ def make_app(store=None) -> Starlette:
         Middleware(SessionMiddleware, secret_key=_session_secret(store),
                    https_only=https_only, same_site="lax", max_age=SESSION_MAX_AGE,
                    session_cookie="aimem_session"),
-        Middleware(LangMiddleware),  # after session — it reads the chosen language from it
+        Middleware(LangMiddleware),
     ])
 
 

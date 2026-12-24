@@ -6,6 +6,25 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Added
+- **Namespaces can be renamed and deleted in the admin web** (Memory, Namespaces). A rename
+  moves the records with their history, attachments, permissions and read counters, and
+  corrects `[[namespace/name]]` links, reminders and the onboarding record. It never merges
+  two namespaces. Deleting asks for the name to be typed. The whole memory is saved to a
+  file first in both cases. `shared` cannot be renamed or deleted, and agents have no tool
+  for either.
+- Light, dark or system colours, chosen in the header. The choice and the language are now
+  remembered for a year instead of until the end of the session.
+
+### Changed
+- The admin web is arranged in five sections: Overview, Memory (records, namespaces, tags),
+  Agents (keys and permissions, AI instructions), Upkeep (problems found, reminders) and
+  Settings, which is grouped. The overview shows the state of the memory and recent changes.
+- A neutral grey palette, and only the main button of a form is filled.
+- Upkeep lists two similar records once instead of once from each side, and one decision
+  closes both. Decisions already made about similar records may have to be made again.
+- Rotating an agent's key asks first, because the old key stops working at once.
+
 ### Security
 - **A namespace permission could be missed because of how the name was written.** Records
   are stored under a simplified name (`Claude - MAC` becomes `claude-mac`), but

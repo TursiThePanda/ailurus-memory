@@ -153,6 +153,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
               and all(f["fix"] == "ask_user" for f in map(upkeep._decorate, found)))
     finally:
         semantic.overlaps = real
+    both = [upkeep._decorate({"check": "overlap", "severity": "stale", "namespace": "shared",
+                              "name": x, "other": f"shared/{y}", "detail": ""})
+            for x, y in (("one", "two"), ("two", "one"))]
+    check("an overlap has one id from either side", both[0]["id"] == both[1]["id"])
 
     # --- off again: silence, but decisions are kept ---
     upkeep.set_enabled(s, False)

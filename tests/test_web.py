@@ -11,6 +11,9 @@ import re
 import tempfile
 import time
 
+# safety copies go to the data folder: a test must never touch the real one
+os.environ["AI_MEMORY_DATA_DIR"] = tempfile.mkdtemp()
+
 from ai_memory.web import webapp
 from starlette.testclient import TestClient
 from ai_memory.core.store import SecureStore
@@ -66,23 +69,23 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 
     # dashboard
     r = c.get("/")
-    assert r.status_code == 200 and "Agents and keys" in r.text
+    assert r.status_code == 200 and "Recent changes" in r.text
     print("dashboard OK")
 
     # language: English by default, switch to Czech and back
-    assert "Agents and keys" in c.get("/").text, "the default language should be English"
+    assert "Agents and keys" in c.get("/agents").text, "the default language should be English"
     r = c.post("/lang/cs", follow_redirects=False)
     assert r.status_code == 303, r.status_code
-    html_cs = c.get("/").text
+    html_cs = c.get("/agents").text
     assert "Agenti a klíče" in html_cs and "Agents and keys" not in html_cs, "switching to cs failed"
     assert 'lang=cs' in html_cs, "the lang attribute on <html> did not change"
     c.post("/lang/xx")  # unknown code -> fall back to the default
-    assert "Agents and keys" in c.get("/").text, "an unknown code should fall back to English"
+    assert "Agents and keys" in c.get("/agents").text, "an unknown code should fall back to English"
     c.post("/lang/en")
     print("language switcher OK")
 
     # creating an agent -> shows the key once
-    token = csrf_of(c.get("/").text)
+    token = csrf_of(c.get("/agents").text)
     r = c.post("/agents/create", data={"name": "lmstudio-local", "csrf": token})
     assert r.status_code == 200 and "aim_" in r.text
     m = re.search(r"aim_[0-9a-f]{48}", r.text)
@@ -90,7 +93,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     print("agent creation + key OK:", m.group(0)[:14] + "...")
 
     # setting a permission
-    token = csrf_of(c.get("/").text)
+    token = csrf_of(c.get("/agents").text)
     r = c.post("/agents/perm", data={"name": "lmstudio-local", "namespace": "claude",
                                      "perm": "none", "csrf": token}, follow_redirects=False)
     assert r.status_code == 303 and not s.can("lmstudio-local", "claude", "r")
@@ -99,7 +102,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     # permission matrix with checkboxes
     # (careful: httpx only form-encodes a dict; a list of pairs sends an empty body —
     #  repeated keys go in as a dict with a list of values)
-    html = c.get("/").text
+    html = c.get("/agents").text
     assert "Save permissions" in html, "the permission matrix did not render"
     pairs = re.findall(r"name=pair value='([^']+)'", html)
     assert "lmstudio-local|shared" in pairs and "lmstudio-local|*" in pairs, pairs
@@ -115,11 +118,45 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 
     # write without read makes no sense -> saved as rw
     r = c.post("/agents/perms", follow_redirects=False, data={
-        "csrf": csrf_of(c.get("/").text), "pair": pairs,
+        "csrf": csrf_of(c.get("/agents").text), "pair": pairs,
         "perm": ["lmstudio-local|shared|w"]})
     assert r.status_code == 303, r.status_code
     assert s.can("lmstudio-local", "shared", "r"), "write should imply read"
     print("permission matrix (checkboxes) OK")
+
+    # sections: the current one is marked, also on a page below it
+    for path, section, page in (("/agents", "Agents", "Agents and permissions"),
+                                ("/tags", "Memory", "Tags"),
+                                ("/memory?ns=shared&name=seed", "Memory", "All records"),
+                                ("/passphrase", "Settings", "Password")):
+        marked = re.findall(r'<a href=["\'][^"\']+["\'] class=here>([^<]+)</a>', c.get(path).text)
+        assert marked == [section, page], (path, marked)
+    # colours: remembered, only known values, and the way back stays on this site
+    r = c.post("/theme", data={"theme": "dark"}, follow_redirects=False,
+               headers={"referer": "https://evil.example//evil.example/x?a=1"})
+    assert r.headers["location"] == "/evil.example/x?a=1", r.headers["location"]
+    assert "data-theme=dark" in c.get("/").text
+    c.post("/theme", data={"theme": "'><script>"})
+    assert "data-theme=auto" in c.get("/").text
+    print("sections and colours OK")
+
+    # namespaces: a page to rename and delete them
+    s.write(content="n", description="n", agent="claude", namespace="plans", name="one")
+    page = c.get("/namespaces").text
+    assert "/namespace?ns=plans" in page and "/namespace?ns=shared" not in page
+    assert "no such namespace" in c.get("/namespace?ns=shared").text
+    tok = csrf_of(c.get("/namespace?ns=plans").text)
+    assert "CSRF" in c.post("/namespaces/rename", data={"ns": "plans", "new": "x"}).text
+    assert "CSRF" in c.post("/namespaces/delete", data={"ns": "plans", "confirm": "plans"}).text
+    r = c.post("/namespaces/rename", data={"csrf": tok, "ns": "plans", "new": "shared"})
+    assert "built in" in r.text and s.read("plans", "one")
+    r = c.post("/namespaces/rename", data={"csrf": tok, "ns": "plans", "new": "Big Plans"})
+    assert "plans is now big-plans" in r.text and s.read("big-plans", "one")
+    r = c.post("/namespaces/delete", data={"csrf": tok, "ns": "big-plans", "confirm": "plans"})
+    assert "nothing was deleted" in r.text and s.read("big-plans", "one")
+    r = c.post("/namespaces/delete", data={"csrf": tok, "ns": "big-plans", "confirm": "big-plans"})
+    assert "big-plans deleted" in r.text and not s.list("big-plans")
+    print("namespaces page OK")
 
     # memory browser + detail
     assert "seed" in c.get("/memories").text
@@ -463,7 +500,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert "NEW HERE" in prev and "shared/seed" in prev and "4,096" in prev
     c.post("/instructions/onboarding", data={"csrf": csrf_of(page.text), "ref": ""})
     assert ai_instr.onboarding(s) is None
-    c.post("/agents/delete", data={"csrf": csrf_of(c.get("/").text), "name": "instr-agent"})
+    c.post("/agents/delete", data={"csrf": csrf_of(c.get("/agents").text), "name": "instr-agent"})
     assert "instr-agent" not in ai_instr.config(s)["agents"], "addendum must go with the agent"
     i18n_mod = __import__("ai_memory.web.i18n", fromlist=["i18n"])
     i18n_mod.set_lang("cs")

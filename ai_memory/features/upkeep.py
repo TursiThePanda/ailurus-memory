@@ -150,6 +150,9 @@ def _decorate(f: dict) -> dict:
     key = f.get("target") or f.get("other") or ""
     if f["check"] == "unsourced-numbers":
         key = ""  # its detail lists the numbers; the problem is the record as a whole
+    if f["check"] == "overlap":
+        # found from both sides, but one question: one id, so one answer closes it
+        record, key = sorted((record, key))
     out = dict(f)
     out["id"] = finding_id(f["check"], record, key)
     out["fix"] = fix_for(f)
@@ -365,6 +368,7 @@ def overrule(store, fid: str, action: str, by: str = "owner") -> None:
 def summary(store, days: int = 7) -> dict:
     """For the admin overview: open items by fix, and what agents fixed lately."""
     found, hidden = open_findings(store)
+    found = list({f["id"]: f for f in found}.values())  # an overlap is listed on both records
     cutoff = datetime.now(timezone.utc).timestamp() - days * 86400
     recent = 0
     for d in decisions(store).values():
