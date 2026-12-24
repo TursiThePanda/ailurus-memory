@@ -150,11 +150,11 @@ def _decorate(f: dict) -> dict:
     key = f.get("target") or f.get("other") or ""
     if f["check"] == "unsourced-numbers":
         key = ""  # its detail lists the numbers; the problem is the record as a whole
-    if f["check"] == "overlap":
-        # found from both sides, but one question: one id, so one answer closes it
-        record, key = sorted((record, key))
     out = dict(f)
     out["id"] = finding_id(f["check"], record, key)
+    if f["check"] == "overlap":
+        # found from both sides, but one question: one id, so one answer closes it
+        out["id"] = finding_id(f["check"], *sorted((record, key)))
     out["fix"] = fix_for(f)
     out["records"] = sorted({record, *([f["other"]] if f.get("other") else [])})
     return out

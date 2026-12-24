@@ -15,6 +15,7 @@ _lang: ContextVar[str] = ContextVar("lang", default=DEFAULT_LANG)
 CS = {
     # namespaces, sections, colours (1.10.0)
     'All records': 'Záznamy',
+    'Only the history of deleted records is left here.': 'Zbyla tu jen historie smazaných záznamů.',
     'Colours: system': 'Barvy: podle systému',
     'Colours: light': 'Barvy: světlé',
     'Colours: dark': 'Barvy: tmavé',

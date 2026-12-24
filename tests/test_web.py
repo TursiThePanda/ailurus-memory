@@ -156,6 +156,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert "nothing was deleted" in r.text and s.read("big-plans", "one")
     r = c.post("/namespaces/delete", data={"csrf": tok, "ns": "big-plans", "confirm": "big-plans"})
     assert "big-plans deleted" in r.text and not s.list("big-plans")
+    s.write(content="m", description="m", agent="claude", namespace="memory", name="one")
+    c.post("/namespaces/delete", data={"csrf": tok, "ns": "???", "confirm": "???"})
+    assert s.read("memory", "one"), "a name that is simplified to another must not reach it"
+    s.delete("memory", "one", agent="claude")
+    s.add_agent("o'brien")
+    assert "return confirm(&quot;Delete agent o&#x27;brien?&quot;)" in c.get("/agents").text
+    s.remove_agent("o'brien")
     print("namespaces page OK")
 
     # memory browser + detail

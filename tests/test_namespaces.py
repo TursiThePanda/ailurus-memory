@@ -36,7 +36,7 @@ s.update(namespace="work", name="rec", agent="a", content="v2, see [[work/other]
 s.write(content="other", description="o", agent="a", namespace="work", name="other")
 s.write(content="old", description="gone", agent="a", namespace="work", name="gone")
 s.delete("work", "gone", agent="a")
-s.write(content="see [[work/rec]] and [[rec]], the workshop [[workshop/x]]",
+s.write(content="see [[ work/rec]] and [[rec]], the workshop [[workshop/x]]",
         description="outside", agent="a", namespace="shared", name="outside")
 s.write(content="r", description="remind", agent="a", namespace="shared", name="rem",
         type="reminder", reminder={"status": "open", "about": ["work/rec", "shared/outside"]})
@@ -53,7 +53,7 @@ instructions.save_onboarding(s, "work/rec")
 # --- refused, and nothing touched ---
 before = dump_tables(s)
 for old, new in (("shared", "x"), ("work", "shared"), ("work", "Work"), ("nope", "x"),
-                 ("work", "own-space")):
+                 ("work", "own-space"), ("work", "???"), ("work", "Büro"), ("work", "a/b")):
     assert raises((ValueError, FileNotFoundError), s.rename_namespace, old, new), (old, new)
 s.write(content="x", description="x", agent="a", namespace="taken", name="x")
 s.delete("taken", "x", agent="a")
@@ -139,6 +139,11 @@ s.set_permission("Guest", "Leftover", "none")
 assert s.namespaces()["leftover"] == {"records": 0, "history": 0, "own": [], "set": ["Guest"]}
 namespaces.delete(s, "leftover")
 assert "leftover" not in s.namespaces()
+for _ in range(namespaces.KEEP_COPIES + 3):
+    s.set_permission("Guest", "leftover", "none")
+    last = namespaces.delete(s, "leftover")
+copies = list(restore.snapshot_dir().glob("before-namespace-*.db"))
+assert len(copies) == namespaces.KEEP_COPIES and os.path.exists(last["snapshot"]), copies
 print("delete OK")
 s.close()
 _tmp.cleanup()

@@ -157,6 +157,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                               "name": x, "other": f"shared/{y}", "detail": ""})
             for x, y in (("one", "two"), ("two", "one"))]
     check("an overlap has one id from either side", both[0]["id"] == both[1]["id"])
+    check("and names both records from either side (the write check needs them)",
+          all(x["records"] == ["shared/one", "shared/two"] for x in both))
 
     # --- off again: silence, but decisions are kept ---
     upkeep.set_enabled(s, False)

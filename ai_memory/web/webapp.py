@@ -15,6 +15,7 @@ import base64
 from contextvars import ContextVar
 from functools import lru_cache
 import html
+import json
 import os
 import secrets
 import shutil
@@ -656,6 +657,12 @@ def _record_link_if_live(h: dict, records: list[dict]) -> str:
     return f"<span class=muted>{esc(ref)}</span>"
 
 
+def _confirm(question: str) -> str:
+    """An onsubmit handler. Encoded for JavaScript first and for HTML second: escaping for
+    HTML alone let an apostrophe in a name end the string, and the form went unasked."""
+    return esc(f"return confirm({json.dumps(question)})")
+
+
 # ---------- agents and permissions ----------
 async def agents_page(request: Request):
     if not authed(request):
@@ -667,11 +674,11 @@ async def agents_page(request: Request):
         rows += (f"<tr><td><strong>{esc(a['name'])}</strong></td>"
                  f"<td class=date>{esc(local_time(a['created'])[:10])}</td>"
                  f"<td class=date><form method=post action='/agents/rotate' class=inline "
-                 f"onsubmit=\"return confirm('{esc(rotate_warn)} {esc(a['name'])}?')\">"
+                 f"onsubmit='{_confirm(rotate_warn + ' ' + a['name'] + '?')}'>"
                  f"{csrf_field(request)}<input type=hidden name=name value='{esc(a['name'])}'>"
                  f"<button>{esc(t('Rotate key'))}</button></form> "
                  f"<form method=post action='/agents/delete' class=inline "
-                 f"onsubmit=\"return confirm('{esc(t('Delete agent'))} {esc(a['name'])}?')\">"
+                 f"onsubmit='{_confirm(t('Delete agent') + ' ' + a['name'] + '?')}'>"
                  f"{csrf_field(request)}<input type=hidden name=name value='{esc(a['name'])}'>"
                  f"<button class=danger>{esc(t('Delete'))}</button></form></td></tr>")
     perm_opts = "".join(f"<option value={p}>{p}</option>" for p in PERMS)
@@ -747,7 +754,7 @@ async def namespace_page(request: Request):
 
 
 def _namespace_response(request: Request, ns: str, error: str = "") -> HTMLResponse:
-    info = STORE.namespaces().get(ns)
+    info = STORE.namespaces().get(ns)  # by its exact name, never one that is simplified to it
     if info is None or ns == "shared":
         return _err(t("There is no such namespace to change."), "/namespaces")
     err = f"<p class=danger>{esc(error)}</p>" if error else ""
@@ -770,7 +777,7 @@ def _namespace_response(request: Request, ns: str, error: str = "") -> HTMLRespo
     else:
         text = t("Deletes all {n} records with their attachments. Their history stays, so an "
                  "agent can bring a record back, but without its files.").format(n=info["records"])
-    delete = (
+    delete = "" if info["history"] and not info["records"] else (
         f"<section class=card><h3>{esc(t('Delete'))}</h3><p class=muted>{esc(text)}</p>"
         f"<form method=post action='/namespaces/delete'>{hidden}"
         f"<label>{esc(t('Type the name of the namespace to confirm'))}: <code>{esc(ns)}</code></label>"
@@ -779,6 +786,8 @@ def _namespace_response(request: Request, ns: str, error: str = "") -> HTMLRespo
     safety = t("Before either of these the whole memory is saved to a file on the server; "
                "Settings, Import a backup, puts it back.")
     count = t("{n} records").format(n=info["records"])
+    if info["history"] and not info["records"]:
+        count += ". " + t("Only the history of deleted records is left here.")
     body = (f"<h2>{esc(ns)}</h2>{err}<p>{esc(count)}</p><p>{_access(ns, STORE.list_agents())}</p>"
             f"{warn}<p class=muted>{esc(safety)}</p>{rename}{delete}"
             f"<p><a href='/namespaces'>← {esc(t('back'))}</a></p>")
@@ -812,7 +821,7 @@ async def delete_namespace(request: Request):
     if not await check_csrf(request, form):
         return _err(t("CSRF token mismatch."), "/namespaces")
     ns = form.get("ns", "")
-    if not ns or (form.get("confirm") or "").strip() != ns:
+    if ns not in STORE.namespaces() or (form.get("confirm") or "").strip() != ns:
         return _namespace_response(request, ns, t("The name does not match; nothing was deleted."))
     try:
         done = await run_in_threadpool(namespaces.delete, STORE, ns)

@@ -19,6 +19,21 @@ def _renamed(ref: str, old: str, new: str) -> str:
     return f"{new}/{name}" if sep and ns == old else ref
 
 
+KEEP_COPIES = 10
+
+
+def _safety_copy(store, what: str):
+    """A copy of the memory as it is, keeping the newest KEEP_COPIES of ours: each one is
+    the whole database, attachments included."""
+    snap = restore.safety_copy(store, f"before-namespace-{what}")
+    ours = sorted(restore.snapshot_dir().glob("before-namespace-*.db"),
+                  key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in ours[KEEP_COPIES:]:
+        if old != snap:
+            restore.discard(old)
+    return snap
+
+
 def _decisions_after(store, old: str, new: str) -> list[tuple[str, str, dict]]:
     """(old id, new id, decision) for every decision that touches the namespace.
 
@@ -49,17 +64,19 @@ def _decisions_after(store, old: str, new: str) -> list[tuple[str, str, dict]]:
 def rename(store, old: str, new: str) -> dict:
     """Rename a namespace. Returns the store's counts plus the safety copy's path."""
     from ai_memory.core.store import _safe
-    old, new = _safe(old), _safe(new)
+    asked, old, new = new, _safe(old), _safe(new)
+    ref = instructions.onboarding(store)
+    if ref and len(_renamed(ref, old, new)) > instructions.MAX_ONBOARDING_CHARS:
+        raise ValueError("the name is too long for the onboarding record")
     carried = _decisions_after(store, old, new)
-    snap = restore.safety_copy(store, "before-namespace-rename")
+    snap = _safety_copy(store, "rename")
     try:
-        done = store.rename_namespace(old, new)
+        done = store.rename_namespace(old, asked)
     except BaseException:
         restore.discard(snap)  # nothing changed, so there is nothing to go back from
         raise
     upkeep.invalidate()
 
-    ref = instructions.onboarding(store)
     if ref and _renamed(ref, old, new) != ref:
         instructions.save_onboarding(store, _renamed(ref, old, new))
     if carried:
@@ -74,7 +91,7 @@ def rename(store, old: str, new: str) -> dict:
 
 def delete(store, namespace: str) -> dict:
     """Delete a namespace's records. Returns the counts plus the safety copy's path."""
-    snap = restore.safety_copy(store, "before-namespace-delete")
+    snap = _safety_copy(store, "delete")
     try:
         done = store.delete_namespace(namespace)
     except BaseException:

@@ -930,24 +930,27 @@ class SecureStore:
         A namespace is not an object, only a word on each record, so it is collected
         from everything that mentions one: records, history (what was deleted can be
         brought back), agents' own names and permissions set by hand."""
+        with self._lock:
+            return self._namespaces()
+
+    def _namespaces(self) -> dict[str, dict]:  # caller holds the lock
         out: dict[str, dict] = {}
 
         def entry(ns):
             return out.setdefault(ns, {"records": 0, "history": 0, "own": [], "set": []})
 
-        with self._lock:
-            for ns, n in self.db.execute(
-                    "SELECT namespace, count(*) FROM memories GROUP BY namespace"):
-                entry(ns)["records"] = n
-            for ns, n in self.db.execute(
-                    "SELECT namespace, count(DISTINCT name_idx) FROM history GROUP BY namespace"):
-                entry(ns)["history"] = n
+        for ns, n in self.db.execute(
+                "SELECT namespace, count(*) FROM memories GROUP BY namespace"):
+            entry(ns)["records"] = n
+        for ns, n in self.db.execute(
+                "SELECT namespace, count(DISTINCT name_idx) FROM history GROUP BY namespace"):
+            entry(ns)["history"] = n
         entry("shared")
-        for a in self.list_agents():
-            entry(slugify(a["name"]))["own"].append(a["name"])
-            for ns in a["permissions"]:
+        for name, nonce, ct in self.db.execute("SELECT name, nonce, ct FROM agents"):
+            entry(slugify(name))["own"].append(name)
+            for ns in normalize_permissions(self.cipher.decrypt(nonce, ct).get("permissions")):
                 if ns != "*":
-                    entry(ns)["set"].append(a["name"])
+                    entry(ns)["set"].append(name)
         return dict(sorted(out.items()))
 
     def _save_permissions(self, agent: str, rec: dict, perms: dict) -> None:
@@ -966,25 +969,29 @@ class SecureStore:
         read counters, and who may do what. Records that point here by full name
         (`[[old/name]]`, a reminder's `about`) are corrected, wherever they are.
         """
-        old, new = _safe(old), _safe(new)
+        old, asked = _safe(old), "-".join(new.lower().split())
+        new = _safe(new)
+        if asked != new:  # "Büro" would become "b-ro", "???" the namespace "memory"
+            raise ValueError("a namespace name can only have the letters a to z, digits "
+                             "and single hyphens")
         if old == new:
             raise ValueError("the new name is the same as the old one")
         if "shared" in (old, new):
             raise ValueError("'shared' is built in: it cannot be renamed or replaced")
-        known = self.namespaces()
-        if not known.get(old, {}).get("records") and not known.get(old, {}).get("history"):
-            raise FileNotFoundError(f"namespace does not exist: {old}")
-        target = known.get(new, {})
-        if target.get("records") or target.get("history"):
-            raise ValueError(f"'{new}' already exists (or its deleted records can still be "
-                             "restored); renaming never merges two namespaces")
-        if target.get("own"):
-            raise ValueError(f"'{new}' is the own namespace of the agent "
-                             f"'{target['own'][0]}'")
-        link, linked = f"[[{old}/", f"[[{new}/"
+        link = re.compile(r"\[\[\s*" + re.escape(old) + "/")
         note = f"namespace {old} renamed to {new}"
         with self._lock:
             try:
+                known = self._namespaces()
+                if not known.get(old, {}).get("records") and not known.get(old, {}).get("history"):
+                    raise FileNotFoundError(f"namespace does not exist: {old}")
+                target = known.get(new, {})
+                if target.get("records") or target.get("history"):
+                    raise ValueError(f"'{new}' already exists (or its deleted records can still be "
+                                     "restored); renaming never merges two namespaces")
+                if target.get("own"):
+                    raise ValueError(f"'{new}' is the own namespace of the agent "
+                                     f"'{target['own'][0]}'")
                 names: dict[str, str] = {}
                 for table in ("history", "memories"):
                     for idx, nonce, ct in self.db.execute(
@@ -1014,8 +1021,8 @@ class SecureStore:
                     about = (p.get("reminder") or {}).get("about") or []
                     abouts = [f"{new}/{x.split('/', 1)[1]}" if x.startswith(old + "/") else x
                               for x in about]
-                    if link in text or abouts != about:
-                        p["content"] = text.replace(link, linked)
+                    if link.search(text) or abouts != about:
+                        p["content"] = link.sub(f"[[{new}/", text)
                         if about:
                             p["reminder"] = {**p["reminder"], "about": abouts}
                         # `updated` and `verified` stay: what the record says did not change
@@ -1062,11 +1069,11 @@ class SecureStore:
         ns = _safe(namespace)
         if ns == "shared":
             raise ValueError("'shared' is built in: it cannot be deleted")
-        known = self.namespaces().get(ns)
-        if known is None:
-            raise FileNotFoundError(f"namespace does not exist: {ns}")
         with self._lock:
             try:
+                known = self._namespaces().get(ns)
+                if known is None:
+                    raise FileNotFoundError(f"namespace does not exist: {ns}")
                 rows = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?",
                                        (ns,)).fetchall()
                 names = [self.cipher.decrypt(*row)["name"] for row in rows]
