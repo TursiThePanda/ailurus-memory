@@ -4,7 +4,7 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
-## [Unreleased]
+## [1.10.0] — 2026-12-24
 
 ### Added
 - **Namespaces can be renamed and deleted in the admin web** (Memory, Namespaces). A rename
@@ -42,7 +42,7 @@ private repository; their entries are summaries of its history.
   with capitals, spaces or accents had no effect at all. Names are now compared in one
   form everywhere, also for permissions already stored and for restored backups. **After
   updating, permissions that were silently ignored start to apply, so check the matrix on
-  the overview page.** Where two spellings of one namespace had different permissions, the
+  the Agents page.** Where two spellings of one namespace had different permissions, the
   stricter one is kept.
 - **Deleting a record restricted to some agents opened it to the others.** Its old versions
   became readable through `memory_history`, its name and description through

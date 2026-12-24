@@ -297,7 +297,7 @@ the memory is locked again, unless you use the passphrase secret. Agents reconne
 themselves once it is unlocked. Their keys live in the database and survive any
 restart. Read [CHANGELOG.md](../../CHANGELOG.md) before you jump a minor version.
 
-Prefer pinning a version (`ghcr.io/tursithepanda/ailurus-memory:1.9.1`) over `latest`
+Prefer pinning a version (`ghcr.io/tursithepanda/ailurus-memory:1.10.0`) over `latest`
 on a server you do not watch.
 
 ---
@@ -313,12 +313,12 @@ does not find ("no signatures found"). Without installing it:
 `docker run --rm gcr.io/projectsigstore/cosign:v3.0.6 verify ...`
 
 ```bash
-cosign verify ghcr.io/tursithepanda/ailurus-memory:1.9.1 \
-  --certificate-identity "https://github.com/TursiThePanda/ailurus-memory/.github/workflows/build-docker.yml@refs/tags/v1.9.1" \
+cosign verify ghcr.io/tursithepanda/ailurus-memory:1.10.0 \
+  --certificate-identity "https://github.com/TursiThePanda/ailurus-memory/.github/workflows/build-docker.yml@refs/tags/v1.10.0" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 ```
 
-Replace both `1.9.1` with the version you pull. To accept any release tag of this
+Replace both `1.10.0` with the version you pull. To accept any release tag of this
 repository instead of one exact tag:
 
 ```bash
@@ -330,8 +330,8 @@ cosign verify ghcr.io/tursithepanda/ailurus-memory:latest \
 The image also carries an SBOM and SLSA build provenance:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/tursithepanda/ailurus-memory:1.9.1 --format '{{ json .SBOM }}'
-docker buildx imagetools inspect ghcr.io/tursithepanda/ailurus-memory:1.9.1 --format '{{ json .Provenance }}'
+docker buildx imagetools inspect ghcr.io/tursithepanda/ailurus-memory:1.10.0 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/tursithepanda/ailurus-memory:1.10.0 --format '{{ json .Provenance }}'
 ```
 
 ---

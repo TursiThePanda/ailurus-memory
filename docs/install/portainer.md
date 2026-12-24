@@ -146,7 +146,7 @@ stores them and shows them in its UI, and anyone can read them with `docker insp
 Make a backup first (section 7).
 
 The simplest way is a pinned version. Put a version in the stack instead of `latest`
-(`ghcr.io/tursithepanda/ailurus-memory:1.9.1`). To upgrade, **Stacks** →
+(`ghcr.io/tursithepanda/ailurus-memory:1.10.0`). To upgrade, **Stacks** →
 `ailurus-memory` → **Editor**, change the tag to the new version and **Update the
 stack**. Portainer pulls the new tag because it does not have it yet. Read the
 [CHANGELOG](../../CHANGELOG.md) before you move to a new minor version.

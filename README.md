@@ -39,7 +39,7 @@ Each AI tool remembers things its own way, and none of them share:
 - A record can be hidden from chosen agents. Only you can set that, in the admin web, so no agent can give itself access
 - The instructions every agent receives when it connects are yours to edit, with an extra paragraph for a single agent if you need one
 
-![The Overview page: four agents with their keys, and the permission matrix with read and write checkboxes for each agent and namespace](docs/screenshots/agents.png)
+![The Agents page (before 1.10 the Overview): four agents with their keys, and the permission matrix with read and write checkboxes for each agent and namespace](docs/screenshots/agents.png)
 
 **History**
 - Every change keeps the previous version, who made it, when, and the reason the agent gave
