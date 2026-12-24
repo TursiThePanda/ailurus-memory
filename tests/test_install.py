@@ -171,7 +171,8 @@ def main():
           f"ExecStart={sys.executable} -m ai_memory.cli run" in unit
           and f"WorkingDirectory={cli.ROOT}" in unit)
     check("unit points the database at the resolved path",
-          f"Environment=AI_MEMORY_DB={cli.paths.db_path()}" in unit)
+          # quoted when it has a space, as macOS's "Application Support" does
+          "Environment=" + cli._unit_word(f"AI_MEMORY_DB={cli.paths.db_path()}") in unit)
     check("unit is installable (has [Install] and a WantedBy target)",
           "[Install]" in unit and "WantedBy=" in unit)
     # The comment in the unit says the passphrase must not be here; what matters is
