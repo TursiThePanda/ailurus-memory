@@ -923,6 +923,172 @@ class SecureStore:
             return [r[0] for r in self.db.execute(
                 "SELECT DISTINCT namespace FROM history").fetchall()]
 
+    # ---------- whole namespaces (user authority, admin web only) ----------
+    def namespaces(self) -> dict[str, dict]:
+        """Every namespace this store knows, with what it holds.
+
+        A namespace is not an object, only a word on each record, so it is collected
+        from everything that mentions one: records, history (what was deleted can be
+        brought back), agents' own names and permissions set by hand."""
+        out: dict[str, dict] = {}
+
+        def entry(ns):
+            return out.setdefault(ns, {"records": 0, "history": 0, "own": [], "set": []})
+
+        with self._lock:
+            for ns, n in self.db.execute(
+                    "SELECT namespace, count(*) FROM memories GROUP BY namespace"):
+                entry(ns)["records"] = n
+            for ns, n in self.db.execute(
+                    "SELECT namespace, count(DISTINCT name_idx) FROM history GROUP BY namespace"):
+                entry(ns)["history"] = n
+        entry("shared")
+        for a in self.list_agents():
+            entry(slugify(a["name"]))["own"].append(a["name"])
+            for ns in a["permissions"]:
+                if ns != "*":
+                    entry(ns)["set"].append(a["name"])
+        return dict(sorted(out.items()))
+
+    def _save_permissions(self, agent: str, rec: dict, perms: dict) -> None:
+        nonce, ct = self.cipher.encrypt({**rec, "permissions": perms})
+        self.db.execute("UPDATE agents SET nonce=?, ct=? WHERE name=?", (nonce, ct, agent))
+
+    def rename_namespace(self, old: str, new: str, *, agent: str = "user") -> dict:
+        """Move a whole namespace to a new name, in one transaction.
+
+        Not a plain UPDATE of the column: a record is found through a blind index over
+        "namespace/name", so every row of every table needs a new index, and for that
+        its name has to be read out of the encrypted payload first. A row that cannot be
+        read stops the whole operation; a half-renamed namespace would be lost data.
+
+        Everything moves: records, history (deleted records too), attachments, vectors,
+        read counters, and who may do what. Records that point here by full name
+        (`[[old/name]]`, a reminder's `about`) are corrected, wherever they are.
+        """
+        old, new = _safe(old), _safe(new)
+        if old == new:
+            raise ValueError("the new name is the same as the old one")
+        if "shared" in (old, new):
+            raise ValueError("'shared' is built in: it cannot be renamed or replaced")
+        known = self.namespaces()
+        if not known.get(old, {}).get("records") and not known.get(old, {}).get("history"):
+            raise FileNotFoundError(f"namespace does not exist: {old}")
+        target = known.get(new, {})
+        if target.get("records") or target.get("history"):
+            raise ValueError(f"'{new}' already exists (or its deleted records can still be "
+                             "restored); renaming never merges two namespaces")
+        if target.get("own"):
+            raise ValueError(f"'{new}' is the own namespace of the agent "
+                             f"'{target['own'][0]}'")
+        link, linked = f"[[{old}/", f"[[{new}/"
+        note = f"namespace {old} renamed to {new}"
+        with self._lock:
+            try:
+                names: dict[str, str] = {}
+                for table in ("history", "memories"):
+                    for idx, nonce, ct in self.db.execute(
+                            f"SELECT name_idx, nonce, ct FROM {table} WHERE namespace=?",
+                            (old,)).fetchall():
+                        if idx not in names or table == "memories":
+                            names[idx] = self.cipher.decrypt(nonce, ct)["name"]
+                for (idx,) in self.db.execute(
+                        "SELECT DISTINCT name_idx FROM attachments WHERE namespace=?", (old,)):
+                    if idx not in names:
+                        raise ValueError("an attachment belongs to no known record; "
+                                         "nothing was changed")
+                for idx, name in names.items():
+                    for table in ("memories", "history", "vectors", "attachments", "reads"):
+                        self.db.execute(
+                            f"UPDATE {table} SET namespace=?, name_idx=?"
+                            " WHERE namespace=? AND name_idx=?",
+                            (new, self._idx(new, name), old, idx))
+                for table in ("vectors", "reads"):  # derived data of nothing
+                    self.db.execute(f"DELETE FROM {table} WHERE namespace=?", (old,))
+
+                moved = fixed = 0
+                for ns, idx, nonce, ct in self.db.execute(
+                        "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall():
+                    p = self.cipher.decrypt(nonce, ct)
+                    text = p.get("content") or ""
+                    about = (p.get("reminder") or {}).get("about") or []
+                    abouts = [f"{new}/{x.split('/', 1)[1]}" if x.startswith(old + "/") else x
+                              for x in about]
+                    if link in text or abouts != about:
+                        p["content"] = text.replace(link, linked)
+                        if about:
+                            p["reminder"] = {**p["reminder"], "about": abouts}
+                        # `updated` and `verified` stay: what the record says did not change
+                        nonce, ct = self.cipher.encrypt(p)
+                        self.db.execute("UPDATE memories SET nonce=?, ct=?"
+                                        " WHERE namespace=? AND name_idx=?", (nonce, ct, ns, idx))
+                        self._log("update", agent, ns, p["name"], p, note)
+                        fixed += 1
+                    if ns == new:
+                        # without `content`: it is an event, not a version to return to
+                        self._log("rename", agent, new, p["name"],
+                                  {"name": p["name"], "description": p.get("description", "")},
+                                  note)
+                        moved += 1
+
+                for name, nonce, ct in self.db.execute(
+                        "SELECT name, nonce, ct FROM agents").fetchall():
+                    rec = self.cipher.decrypt(nonce, ct)
+                    perms = normalize_permissions(rec.get("permissions"))
+                    perms.pop(new, None)
+                    if old in perms:
+                        perms[new] = perms[old]
+                        # The old name keeps a permission stricter than the default. An
+                        # agent that still uses the name creates the namespace again, and
+                        # that one must not be more open than this one was.
+                        default = perms.get("*", "none")
+                        if (slugify(name) != old
+                                and PERMS.index(perms[old]) >= PERMS.index(default)):
+                            del perms[old]
+                    self._save_permissions(name, rec, perms)
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+        return {"from": old, "to": new, "records": moved, "references": fixed}
+
+    def delete_namespace(self, namespace: str, *, agent: str = "user") -> dict:
+        """Delete every record of a namespace, in one transaction.
+
+        The same as deleting them one by one: the history stays, so each can be brought
+        back; attachments do not. Permissions stay as well, because they still guard
+        that history. A namespace with nothing left in it at all (no records, no
+        history) is only a leftover permission, and that is what is removed then."""
+        ns = _safe(namespace)
+        if ns == "shared":
+            raise ValueError("'shared' is built in: it cannot be deleted")
+        known = self.namespaces().get(ns)
+        if known is None:
+            raise FileNotFoundError(f"namespace does not exist: {ns}")
+        with self._lock:
+            try:
+                rows = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?",
+                                       (ns,)).fetchall()
+                names = [self.cipher.decrypt(*row)["name"] for row in rows]
+                files = self.db.execute("SELECT count(*) FROM attachments WHERE namespace=?",
+                                        (ns,)).fetchone()[0]
+                for table in ("memories", "vectors", "attachments"):
+                    self.db.execute(f"DELETE FROM {table} WHERE namespace=?", (ns,))
+                for name in names:
+                    self._log("delete", agent, ns, name, None)
+                if not known["records"] and not known["history"]:
+                    for name in known["set"]:
+                        rec = self._agent_rec(name)
+                        perms = normalize_permissions(rec.get("permissions"))
+                        if slugify(name) != ns:
+                            perms.pop(ns, None)
+                        self._save_permissions(name, rec, perms)
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+        return {"namespace": ns, "records": len(names), "attachments": files}
+
     def purge(self, namespace: str, name: str, *, agent: str = "system",
               only_type: str | None = None, check=None) -> dict:
         """Remove a record AND its versions from history.

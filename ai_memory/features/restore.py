@@ -93,6 +93,19 @@ def snapshot_dir() -> Path:
     return paths.ensure(paths.data_dir() / "backups")
 
 
+def safety_copy(store: SecureStore, prefix: str) -> Path:
+    """The memory as it is now, as a normal backup file, before something that cannot
+    be undone from inside. Import a backup puts it back."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    snap = snapshot_dir() / f"{prefix}-{stamp}.db"
+    n = 1
+    while snap.exists():  # never overwrite an earlier safety copy
+        n += 1
+        snap = snapshot_dir() / f"{prefix}-{stamp}-{n}.db"
+    backup.snapshot(store.path, snap)
+    return snap
+
+
 def new_stage() -> tuple[str, Path]:
     """A fresh, unguessable staged path. The token is what the confirm step names."""
     cleanup_stale()
@@ -239,13 +252,7 @@ def apply(store: SecureStore, staged: Path, dek: bytes) -> dict:
         if store.db.execute("SELECT 1 FROM settings WHERE k=?", (key,)).fetchone():
             keep[key] = store.get_settings(key)
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    snap = snapshot_dir() / f"before-restore-{stamp}.db"
-    n = 1
-    while snap.exists():  # never overwrite an earlier safety copy
-        n += 1
-        snap = snapshot_dir() / f"before-restore-{stamp}-{n}.db"
-    backup.snapshot(store.path, snap)
+    snap = safety_copy(store, "before-restore")
 
     src = sqlite3.connect(str(staged))
     try:
