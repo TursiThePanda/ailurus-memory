@@ -159,11 +159,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 
         # look-alikes stay within what the agent may read
         from ai_memory.features import embed
-        import numpy as np
         real, embed.is_ready = embed.is_ready, lambda: True
         try:
             for ns, name in (("notes", "j"), ("work", "rec")):
-                s.set_vector(ns, name, np.array([1.0, 0.0], dtype="float32"), "fp",
+                s.set_vector(ns, name, [1.0, 0.0], "fp",
                              model=embed.MODEL_ID)
             for out in (server.memory_similar("notes", "j"), server.memory_overlaps()):
                 assert "work" not in str(out) and not out.get("error"), out
