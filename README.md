@@ -37,16 +37,20 @@ Each AI tool remembers things its own way, and none of them share:
 - One key per agent, which you can replace or revoke at any time
 - Per namespace, each agent gets no access, read, or read and write
 - A record can be hidden from chosen agents. Only you can set that, in the admin web, so no agent can give itself access
+- A whole namespace can be renamed, links and permissions included, or deleted. The memory saves a copy of itself first
 - The instructions every agent receives when it connects are yours to edit, with an extra paragraph for a single agent if you need one
 
-![The Agents page (before 1.10 the Overview): four agents with their keys, and the permission matrix with read and write checkboxes for each agent and namespace](docs/screenshots/agents.png)
+![The Agents page: four agents with their keys, and the permission matrix with read and write checkboxes for each agent and namespace](docs/screenshots/agents.png)
 
 **History**
 - Every change keeps the previous version, who made it, when, and the reason the agent gave
-- Any record can go back to any earlier version
+- Any record can go back to any earlier version, and a deleted one can be brought back in the admin web, without its attachments
+- The admin web opens with the latest changes and the time of the last backup
 - A timeline of all changes across the whole memory, newest first, or one line per day and record
 - An agent can stamp a record as checked against reality, and the stamp is kept apart from the date of the last edit
 - Optional, off by default: agents tidy the memory as they work (broken links, stale or duplicate records), and reminders that an agent brings up on a given date or the next time it opens the record they are about
+
+![The Overview page: the number of records, namespaces and agents, the time of the last export, and the latest changes with the agent that made each one and why](docs/screenshots/overview.png)
 
 ![One record in the admin web: its description, type, tags, who may see it, the Markdown content, and below it the history with each change, the agent that made it and why](docs/screenshots/record-history.png)
 
@@ -67,7 +71,7 @@ Each AI tool remembers things its own way, and none of them share:
 
 What it does not protect against is in [SECURITY.md](SECURITY.md): while the memory is unlocked, whoever controls that machine can read it.
 
-The admin web is in English and Czech, with a dark mode that follows your system.
+The admin web is in English and Czech, in light or dark colours, or whichever your system uses.
 
 ## Install
 
