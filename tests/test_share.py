@@ -182,5 +182,47 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("a restricted version is not poured into an open record",
           raises_value(lambda: s.revert("shared", "gone", 0, agent="claude")))
 
+    # --- names of what an agent may not see ---
+    def refusal(call):
+        try:
+            return ("ok", call())
+        except Exception as e:
+            return (type(e), str(e).replace("gone2", "N").replace("never", "N"))
+    s.write(content="x", description="x", agent="claude", namespace="shared", name="gone2",
+            _share=["claude"])
+    s.delete("shared", "gone2", agent="claude")
+    for what in (lambda n: s.history("shared", n, agent="lmstudio-local"),
+                 lambda n: s.revert("shared", n, 0, agent="lmstudio-local")):
+        check("a hidden name answers like one never used",
+              refusal(lambda: what("gone2")) == refusal(lambda: what("never")))
+    s.write(content="r", description="r", agent="claude", namespace="shared", name="rem",
+            type="reminder", _share=["claude"])
+    s.purge("shared", "rem")
+    check("a purge does not name a restricted record",
+          not any(r["name"] == "rem" for r in s.audit(viewer="lmstudio-local", limit=500))
+          and any(r["name"] == "rem" for r in s.audit(viewer="claude", limit=500)))
+    check("and is not offered as deleted", not [m for m in s.deleted() if m["name"] == "rem"])
+
+    # --- deleted(): every record under a name, no moved ones ---
+    for who, text in (("claude", "first"), ("lmstudio-local", "second")):
+        s.write(content=text, description=text, agent=who, namespace="shared", name="twice",
+                _share=["claude"] if who == "claude" else None)
+        s.delete("shared", "twice", agent=who)
+    both = [m for m in s.deleted() if m["name"] == "twice"]
+    check("two records deleted under one name are both offered",
+          [m["content"] for m in both] == ["second", "first"])
+    s.restore_deleted(both[1]["id"])
+    check("the older one comes back, restricted as it was",
+          (s.read("shared", "twice")["content"], s.read("shared", "twice")["share"])
+          == ("first", ["claude"]))
+    check("the other cannot replace it", raises_value(lambda: s.restore_deleted(both[0]["id"])))
+    s.write(content="mv", description="mv", agent="claude", namespace="shared", name="old-move")
+    src = s.read("shared", "old-move")
+    s.write(content="mv", description="mv", agent="claude", namespace="shared", name="new-name",
+            _author=src["author"], _created=src["created"])  # a move as 1.9.1 did it
+    s.delete("shared", "old-move", agent="claude")
+    check("a record moved by an older version is not listed as deleted",
+          "old-move" not in [m["name"] for m in s.deleted()])
+
 print("\n" + ("SHARE OK " if ok else "SHARE FAILED"))
 sys.exit(0 if ok else 1)

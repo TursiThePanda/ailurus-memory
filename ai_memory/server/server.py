@@ -14,10 +14,12 @@ The key lives in RAM only.
 
 from __future__ import annotations
 
+import functools
 import os
 from contextvars import ContextVar
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from ai_memory.features import clock
 from ai_memory.features import export
@@ -30,7 +32,7 @@ from ai_memory.features import timeline
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.core import paths
-from ai_memory.core.store import MOVED, SecureStore, slugify
+from ai_memory.core.store import SecureStore, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -63,6 +65,24 @@ INDEX_COUNTS_MAX_CHARS = 240   # the one index line that must survive a client's
 from ai_memory.core.version import __version__
 
 mcp = MCPServer("ai-memory", version=__version__, instructions=INSTRUCTIONS)
+
+
+def tool(fn):
+    """Register an MCP tool whose refusals the agent can read.
+
+    The SDK passes on the text of a ToolError only; anything else arrives as "Error
+    executing tool ...", without the reason or the way out that the message gives. The
+    function itself stays as it is for direct callers."""
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (ValueError, LookupError, FileNotFoundError, PermissionError) as e:
+            raise ToolError(str(e)) from e
+    mcp.tool()(call)
+    return fn
+
+
 
 
 def _readable_for(agent: str | None) -> list[dict]:
@@ -341,15 +361,10 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
     never raise: the record is already saved at this point, and failing here would
     report a write that actually succeeded as an error.
     """
-    from ai_memory.features import embed as embed_mod
-    if not embed_mod.is_ready():
-        return []
     try:
         from ai_memory.features import semantic
-        record = {"name": name, "description": description, "content": content}
-        vector = embed_mod.embed([embed_mod.text_for(record)])[0]
-        STORE.set_vector(namespace, name, vector, semantic.fingerprint(record),
-                         model=embed_mod.MODEL_ID)
+        if not semantic.index_one(STORE, namespace, name, description, content):
+            return []
         return semantic.similar_to(STORE, namespace, name, limit=3,
                                    threshold=WRITE_SIMILAR_THRESHOLD, agent=_viewer(),
                                    readable=_can_read)
@@ -357,7 +372,7 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
         return []
 
 
-@mcp.tool()
+@tool
 def memory_write(content: str, description: str, namespace: str | None = None,
                  name: str | None = None, type: str | None = None,
                  tags: list[str] | None = None,
@@ -429,7 +444,7 @@ def memory_write(content: str, description: str, namespace: str | None = None,
     return _with_upkeep(out, out["namespace"], out["name"])
 
 
-@mcp.tool()
+@tool
 def memory_update(namespace: str, name: str, content: str | None = None,
                   description: str | None = None, type: str | None = None,
                   tags: list[str] | None = None,
@@ -477,7 +492,7 @@ def memory_update(namespace: str, name: str, content: str | None = None,
     return _with_upkeep(out, out["namespace"], out["name"])
 
 
-@mcp.tool()
+@tool
 def memory_verify(namespace: str, name: str) -> dict:
     """Stamp a record as checked against reality, right now.
 
@@ -492,7 +507,7 @@ def memory_verify(namespace: str, name: str) -> dict:
     return out
 
 
-@mcp.tool()
+@tool
 def memory_edit(namespace: str, name: str, find: str, replace: str,
                 expect: int = 1, note: str | None = None) -> dict:
     """Replace exact text inside a record, without reading the whole thing.
@@ -523,7 +538,7 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
     return _with_upkeep({"changed": True, "replacements": found, **out}, namespace, name)
 
 
-@mcp.tool()
+@tool
 def memory_read(namespace: str, name: str, section: str | None = None,
                 outline: bool = False) -> dict:
     """Read one memory, with metadata and provenance.
@@ -575,9 +590,13 @@ def _inbox() -> str:
 def _source_path(file_path: str) -> str:
     if not _elsewhere():
         return os.path.expanduser(file_path)
+    os.makedirs(_inbox(), mode=0o700, exist_ok=True)
     inbox = os.path.realpath(_inbox())
-    path = os.path.realpath(os.path.join(inbox, file_path))  # links are followed first
-    if os.path.commonpath([inbox, path]) != inbox:
+    # A network path is refused unopened: on Windows a look at it already signs in there
+    network = file_path[:2].replace("\\", "/") == "//"
+    path = "" if network else os.path.realpath(os.path.join(inbox, file_path))
+    if network or os.path.splitdrive(path)[0] != os.path.splitdrive(inbox)[0] \
+            or os.path.commonpath([inbox, path]) != inbox:
         raise ValueError(
             "this path is on the memory's server, not on your computer. An agent on "
             f"another machine can only attach files from {inbox} there; the user can "
@@ -585,7 +604,7 @@ def _source_path(file_path: str) -> str:
     return path
 
 
-@mcp.tool()
+@tool
 def memory_attach(namespace: str, name: str, file_path: str,
                   description: str = "") -> dict:
     """Attach a local file to a memory — a diagram, a photo of the built thing, a
@@ -616,7 +635,7 @@ def memory_attach(namespace: str, name: str, file_path: str,
                         agent=_agent(), mime=mime, description=description)
 
 
-@mcp.tool()
+@tool
 def memory_attachments(namespace: str, name: str) -> list[dict]:
     """What is attached to a record: id, filename, type, size, description. No bytes —
     use memory_attachment_get to actually retrieve one."""
@@ -624,7 +643,7 @@ def memory_attachments(namespace: str, name: str) -> list[dict]:
     return STORE.attachments(namespace, name, agent=_viewer())
 
 
-@mcp.tool()
+@tool
 def memory_attachment_get(namespace: str, name: str, attachment_id: str,
                           save_to: str | None = None) -> dict:
     """Write one attachment to disk and return its metadata plus the path.
@@ -647,7 +666,7 @@ def memory_attachment_get(namespace: str, name: str, attachment_id: str,
     return {**meta, "path": target}
 
 
-@mcp.tool()
+@tool
 def memory_detach(namespace: str, name: str, attachment_id: str) -> dict:
     """Remove an attachment from a record. The bytes are gone from the store; only the
     metadata survives, in the record's history."""
@@ -655,7 +674,7 @@ def memory_detach(namespace: str, name: str, attachment_id: str) -> dict:
     return STORE.detach(namespace, name, attachment_id, agent=_agent())
 
 
-@mcp.tool()
+@tool
 def memory_list(namespace: str | None = None, type: str | None = None,
                 tags: list[str] | None = None) -> list[dict]:
     """List memory summaries (without the body). Optionally filter by type and tags
@@ -666,7 +685,7 @@ def memory_list(namespace: str | None = None, type: str | None = None,
     return items
 
 
-@mcp.tool()
+@tool
 def memory_search(query: str, namespaces: list[str] | None = None, limit: int = 10,
                   type: str | None = None, tags: list[str] | None = None) -> list[dict]:
     """Full-text search across memories, optionally narrowed to a type and tags.
@@ -678,7 +697,7 @@ def memory_search(query: str, namespaces: list[str] | None = None, limit: int = 
     return hits
 
 
-@mcp.tool()
+@tool
 def memory_tags() -> dict:
     """Existing tags with a record count. Look here BEFORE inventing a new one — a new
     tag can only be created after the user approves it (the new_tags parameter when
@@ -686,7 +705,7 @@ def memory_tags() -> dict:
     return STORE.known_tags(_viewer())
 
 
-@mcp.tool()
+@tool
 def memory_delete(namespace: str, name: str) -> dict:
     """Delete a memory. The record's history is kept (you can look it up and restore
     it via memory_history)."""
@@ -694,7 +713,7 @@ def memory_delete(namespace: str, name: str) -> dict:
     return STORE.delete(namespace, name, agent=_agent())
 
 
-@mcp.tool()
+@tool
 def memory_move(namespace: str, name: str, to_namespace: str,
                 to_name: str | None = None) -> dict:
     """Move a memory to another namespace (typically promoting it to 'shared' so every
@@ -711,22 +730,25 @@ def memory_move(namespace: str, name: str, to_namespace: str,
         raise FileNotFoundError(f"memory does not exist: {to_namespace}/{target}")
     # _trusted: a move carries existing tags over, there is nothing new to approve.
     # _author/_created: a move must not rewrite who wrote the record or when.
+    if there:
+        raise ValueError(f"{to_namespace}/{target} already exists; merge the two with "
+                         "memory_update, or move to another name")
     out = STORE.write(content=src["content"], description=src["description"],
                       agent=_agent(), namespace=to_namespace, name=target,
                       type=src.get("type", "note"), tags=src.get("tags"), _trusted=True,
                       _author=src.get("author"), _created=src.get("created"),
-                      _share=src.get("share"), reminder=src.get("reminder"))
+                      _share=src.get("share"), reminder=src.get("reminder"),
+                      _only_new=True)
     # BEFORE the delete: deleting a record drops its attachments, so a move that did
     # this in the other order would silently lose them
     moved_files = STORE.move_attachments(namespace, name, to_namespace, target)
-    STORE.delete(namespace, name, agent=_agent(),
-                 note=f"{MOVED}{out['namespace']}/{out['name']}")
+    STORE.delete(namespace, name, agent=_agent(), _moved=True)
     if moved_files:
         out = {**out, "attachments_moved": moved_files}
     return {"moved": f"{namespace}/{name} -> {to_namespace}/{target}", **out}
 
 
-@mcp.tool()
+@tool
 def memory_audit(limit: int | None = None, since: str | None = None,
                  agent: str | None = None, namespace: str | None = None,
                  group: str | None = None) -> list[dict]:
@@ -752,7 +774,7 @@ def memory_audit(limit: int | None = None, since: str | None = None,
                           readable=_can_read if MODE_HTTP else None)
 
 
-@mcp.tool()
+@tool
 def memory_lint(severity: str | None = None, limit: int = 100,
                 include_optional: bool = False,
                 resolve: list[dict] | None = None) -> dict:
@@ -786,7 +808,7 @@ def memory_lint(severity: str | None = None, limit: int = 100,
     true when an export is configured and overdue; tell the user, do not act on it."""
     resolved = None
     if resolve:
-        resolved = upkeep.resolve(STORE, resolve, agent=_agent(),
+        resolved = upkeep.resolve(STORE, resolve, agent=_agent(), viewer=_viewer(),
                                   agent_may_write=_can_write, readable=_can_read)
     records = STORE.dump(agent=_viewer())
     if MODE_HTTP:
@@ -825,7 +847,7 @@ def _semantic_or_hint(fn, *args, **kwargs):
         return {"unavailable": str(e)}
 
 
-@mcp.tool()
+@tool
 def memory_similar(namespace: str, name: str, limit: int = 5,
                    threshold: float = 0.4) -> dict:
     """Records covering ground similar to this one, by meaning rather than words.
@@ -842,7 +864,7 @@ def memory_similar(namespace: str, name: str, limit: int = 5,
             readable=_can_read)})
 
 
-@mcp.tool()
+@tool
 def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25) -> dict:
     """Search the memory by MEANING — finds records that share no words with the query.
 
@@ -860,7 +882,7 @@ def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25)
     return _with_due({"hits": hits})
 
 
-@mcp.tool()
+@tool
 def memory_overlaps(threshold: float = 0.65, limit: int = 20) -> dict:
     """Pairs of records that appear to cover the same ground — candidates for merging.
 
@@ -873,17 +895,18 @@ def memory_overlaps(threshold: float = 0.65, limit: int = 20) -> dict:
     return pairs if isinstance(pairs, dict) else {"pairs": pairs}
 
 
-@mcp.tool()
+@tool
 def memory_history(namespace: str, name: str) -> list[dict]:
     """Version history of one record (who/when/what), oldest to newest."""
     _enforce(namespace, "r")
     return STORE.history(namespace, name, agent=_viewer())
 
 
-@mcp.tool()
+@tool
 def memory_revert(namespace: str, name: str, version: int) -> dict:
     """Restore a record to the content of the given version (index from
-    memory_history; 0 = oldest, -1 = previous)."""
+    memory_history, counting only the versions that have content; 0 = oldest,
+    -1 = the newest one)."""
     _enforce(namespace, "w")
     return STORE.revert(namespace, name, version, agent=_agent())
 
@@ -916,8 +939,9 @@ class BearerAuthMiddleware:
         # scope["client"] is what app.Gate resolved. A forwarding header means a proxy
         # stands in between, also one nobody configured as trusted.
         client = (scope.get("client") or (None,))[0]
-        forwarded = any(k.lower() in (b"x-forwarded-for", b"forwarded", b"x-real-ip")
-                        for k, _ in scope.get("headers", []))
+        forwarded = (scope.get("state") or {}).get("proxied") or any(
+            k.lower().startswith(b"x-forwarded-") or k.lower() in (b"forwarded", b"x-real-ip", b"via")
+            for k, _ in scope.get("headers", []))
         local = from_this_machine.set(
             bool(client) and netconf.is_loopback(client) and not forwarded)
         try:

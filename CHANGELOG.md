@@ -50,16 +50,25 @@ private repository; their entries are summaries of its history.
   version now decides who may see a deleted record, and a restored one keeps its
   restriction, also when somebody has used the name again in the meantime.
 - `memory_move` could overwrite a restricted record the agent cannot see, and moving a
-  record onto itself deleted it. Both are refused.
+  record onto itself deleted it. A move onto any existing record is now refused; merge the
+  two with `memory_update` instead.
+- `memory_history` and `memory_revert` answered differently for a hidden record than for a
+  name never used, the trace of a removed reminder showed its name to agents it was hidden
+  from, and an agent could close an upkeep item about a record it cannot see.
 - `memory_similar`, `memory_overlaps` and the look-alikes reported by `memory_write` named
   records from namespaces the agent has no access to, and `memory_tags` listed their tags.
 - **An agent on another computer could copy and overwrite files on the server** through
   `memory_attach` and `memory_attachment_get`, wherever the server's account can reach.
   From another machine, files can now only be attached from the `inbox` folder inside the
-  attachments folder, and `save_to` is refused. Nothing changes for agents running on the
-  same computer as the memory.
+  attachments folder, and `save_to` is refused. Nothing changes for agents that connect
+  from the same computer directly (`127.0.0.1`). An agent that comes through a proxy or
+  into a container counts as another computer, also when it runs on this one. **If a
+  reverse proxy runs on the same computer as the memory, list it under Settings, Network,
+  trusted proxies**, so that agents behind it are not taken for local ones.
 
 ### Fixed
+- Agents were told only "Error executing tool" when a call was refused, without the reason:
+  an unknown tag, no permission, a record that does not exist. They now get the message.
 - The permission matrix showed an agent's own namespace twice when the agent's name had a
   capital letter or a space.
 - **The backup command in the Docker guide did not work.** It called `/app/backup.py`,

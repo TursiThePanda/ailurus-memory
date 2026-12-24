@@ -181,14 +181,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         s.delete("bin", name, agent="claude", _trusted=True)
     page = c.get("/deleted?ns=bin").text
     assert "gone one" in page and "gone two" in page and "moves" not in page
-    one = c.get("/deleted?ns=bin&name=one").text
+    ids = {m["name"]: str(m["id"]) for m in s.deleted("bin")}
+    one = c.get(f"/deleted?id={ids['one']}").text
     assert "&lt;/textarea&gt;&lt;b&gt;x" in one and "Only for these agents" in one
-    assert "no such deleted record" in c.get("/deleted?ns=bin&name=zzz").text
-    c.post("/deleted/restore", data={"id": "bin/one"})
+    assert "no such deleted record" in c.get("/deleted?id=999999").text
+    c.post("/deleted/restore", data={"id": ids["one"]})
     assert not s.list("bin"), "restored without a CSRF token"
     s.write(content="newer", description="newer", agent="claude", namespace="bin", name="two")
-    r = c.post("/deleted/restore", data={"csrf": tok, "id": ["bin/one", "bin/two", "bin/zzz"]})
-    assert "Records restored: 1." in r.text and "exists again" in r.text, r.text
+    r = c.post("/deleted/restore", data={"csrf": tok, "id": [ids["one"], ids["two"], "x"]})
+    assert "Records restored: 1." in r.text and "already exists" in r.text, r.text
     back = s.read("bin", "one")
     assert (back["share"], back["author"], back["created"], back["tags"]) == (
         ["claude"], "claude", made, ["only-here"]), back

@@ -843,29 +843,30 @@ async def deleted_page(request: Request):
     """What was deleted and can be brought back. With ns and name: one record in full."""
     if not authed(request):
         return RedirectResponse("/login", 303)
-    ns, name = request.query_params.get("ns") or None, request.query_params.get("name")
+    ns, rid = request.query_params.get("ns") or None, request.query_params.get("id")
     items = await run_in_threadpool(STORE.deleted, ns)
-    if name is not None:
-        m = next((x for x in items if x["name"] == name), None)
+    if rid is not None:
+        m = next((x for x in items if str(x["id"]) == rid), None)
         if m is None:
             return _err(t("There is no such deleted record."), "/deleted")
+        title = f"{m['namespace']}/{m['name']}"
         shared = ("" if m["share"] is None else
                   f"<p class=muted>{esc(t('Only for these agents, also after it is restored:'))} "
                   f"{esc(', '.join(m['share']) or t('nobody'))}</p>")
-        body = (f"<h2>{esc(ns)}/{esc(name)}</h2><p class=muted>{esc(t('deleted'))} "
+        body = (f"<h2>{esc(title)}</h2><p class=muted>{esc(t('deleted'))} "
                 f"{esc(local_time(m['deleted']))}, {esc(m['by'])}</p>"
                 f"<p>{esc(m['description'])}</p>"
                 f"<p class=muted>{esc(', '.join(m['tags']))}</p>{shared}"
                 f"<form method=post action='/deleted/restore'>{csrf_field(request)}"
-                f"<input type=hidden name=id value='{esc(ns)}/{esc(name)}'>"
+                f"<input type=hidden name=id value='{m['id']}'>"
                 f"<p><button>{esc(t('Restore'))}</button> &nbsp;"
                 f"<a href='/deleted'>{esc(t('back'))}</a></p></form>"
                 f"<textarea class=editor rows=24 readonly aria-label='{esc(t('content'))}'>"
                 f"\n{esc(m['content'])}</textarea>")
-        return layout(f"{ns}/{name}", body)
+        return layout(title, body)
     rows = "".join(
-        f"<tr><td>{_pick(m['namespace'] + '/' + m['name'], m['namespace'] + '/' + m['name'])}</td>"
-        f"<td class=name><a href='/deleted?{_qs(ns=m['namespace'], name=m['name'])}'>"
+        f"<tr><td>{_pick(str(m['id']), m['namespace'] + '/' + m['name'])}</td>"
+        f"<td class=name><a href='/deleted?id={m['id']}'>"
         f"{esc(m['namespace'])}/{esc(m['name'])}</a><br>"
         f"<span class=muted>{esc(m['description'][:160])}</span></td>"
         f"<td>{esc(local_time(m['deleted']))}</td><td>{esc(m['by'])}</td></tr>" for m in items)
@@ -887,18 +888,20 @@ async def deleted_page(request: Request):
 
 
 def _restore_records(ids: list[str]) -> tuple[int, list[str]]:
-    from ai_memory.server import server
+    from ai_memory.features import semantic
     n, failed = 0, []
     for rid in ids:
-        ns, _, name = rid.partition("/")
         try:
-            STORE.restore_deleted(ns, name)
+            m = STORE.restore_deleted(int(rid))
         except Exception as e:
-            failed.append(f"{rid}: {e}")
+            failed.append(str(e))
             continue
         n += 1
-        m = STORE.read(ns, name)
-        server._reindex(ns, name, m["description"], m["content"])  # deleting dropped it
+        try:  # deleting dropped the vector; the record is back either way
+            semantic.index_one(STORE, m["namespace"], m["name"], m["description"],
+                               STORE.read(m["namespace"], m["name"])["content"])
+        except Exception:
+            pass
     return n, failed
 
 

@@ -29,7 +29,6 @@ KEY_PREFIX = "aim_"
 
 # A note says why a change was made, like a commit message. Long enough for two
 # sentences; anything longer is content and belongs in the record.
-MOVED = "moved to "  # starts the note on the delete that a move leaves behind
 NOTE_MAX_CHARS = 300
 
 
@@ -262,7 +261,8 @@ class SecureStore:
                 " WHERE namespace=? AND name_idx=? ORDER BY id", (_safe(namespace), idx)):
             p = self.cipher.decrypt(nonce, ct)
             lives[-1]["rows"].append((hid, ts, action, by, p))
-            if p.get("content") is not None:
+            if p.get("content") is not None or (  # a purge leaves only its restriction
+                    lives[-1]["gov"] is None and p.get("share") is not None):
                 lives[-1]["gov"] = p
             if action in ("delete", "purge"):
                 lives.append({"rows": [], "gov": None, "live": False})
@@ -287,8 +287,9 @@ class SecureStore:
         return self.cipher.decrypt(row[0], row[1])
 
     def _log(self, action: str, agent: str, namespace: str, name: str,
-             payload: dict | None, note: str | None = None) -> None:
-        body = payload if payload is not None else {"name": _safe(name), "content": None}
+             payload: dict | None, note: str | None = None, **extra) -> None:
+        body = (payload if payload is not None
+                else {"name": _safe(name), "content": None, **extra})
         # `note` is the writer's one-line "why" (1.7.0). It belongs to this VERSION, not
         # to the record, so it lives in the history row only and never in `memories`.
         note = (note or "").strip()
@@ -371,8 +372,8 @@ class SecureStore:
               _action: str = "write", _author: str | None = None,
               _created: str | None = None, _share: list[str] | None = None,
               note: str | None = None, reminder: dict | None = None,
-               _viewer: str | None = None) -> dict:
-        """`_author`/`_created`/`_share` carry provenance and the user's sharing
+               _viewer: str | None = None, _only_new: bool = False) -> dict:
+        """`_only_new` refuses to replace a record that exists. `_author`/`_created`/`_share` carry provenance and the user's sharing
         setting over when a record is recreated elsewhere (a move) — without them the
         mover would become the author, the creation date would reset to now, and a
         restricted record would silently become visible to everyone."""
@@ -385,6 +386,8 @@ class SecureStore:
             existing = self._get_payload(namespace, name)
             if existing and not self.can_record(None if _trusted else agent, existing):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+            if existing and _only_new:
+                raise ValueError(f"{namespace}/{name} already exists")
             created = existing["created"] if existing else (_created or now)
             author = existing["author"] if existing else (_author or agent)
             # the payload is rebuilt from scratch here, so anything the caller does not
@@ -641,7 +644,7 @@ class SecureStore:
         return bytes(v).decode() if v else ""
 
     def delete(self, namespace: str, name: str, *, agent: str,
-               _trusted: bool = False, note: str | None = None) -> dict:
+               _trusted: bool = False, _moved: bool = False) -> dict:
         with self._lock:
             p = self._get_payload(namespace, name)
             if p is not None and not self.can_record(None if _trusted else agent, p):
@@ -661,7 +664,8 @@ class SecureStore:
             # A MOVE must therefore call move_attachments() BEFORE deleting the source.
             self.db.execute("DELETE FROM attachments WHERE namespace=? AND name_idx=?",
                             (_safe(namespace), idx))
-            self._log("delete", agent, namespace, name, None, note)
+            self._log("delete", agent, namespace, name, None,
+                      **({"moved": True} if _moved else {}))
             self.db.commit()
             return {"deleted": f"{_safe(namespace)}/{_safe(name)}"}
 
@@ -820,11 +824,9 @@ class SecureStore:
         with self._lock:
             # an agent that may not see the record now must not reach its past versions
             # either, and deleting a restricted record must not be what opens it
-            idx = self._idx(namespace, name)
-            lives = self._lives(namespace, idx)
-            if lives and lives[-1]["gov"] and not self.can_record(agent, lives[-1]["gov"]):
-                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            seen = self._visible_lives(namespace, idx, agent)
+            seen = self._visible_lives(namespace, self._idx(namespace, name), agent)
+        if not seen:  # the same answer for a hidden name and one never used
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
         out = []
         for _, ts, action, by, p in (row for life in seen for row in life["rows"]):
             out.append({"ts": ts, "action": action, "agent": by,
@@ -1149,61 +1151,78 @@ class SecureStore:
                                 (ns, idx))
             self.db.execute("DELETE FROM history WHERE namespace=? AND name_idx=? AND id>?",
                             (ns, idx, floor))
-            self._log("purge", agent, namespace, name, None)
+            share = (p or {}).get("share")  # the row still names the record
+            self._log("purge", agent, namespace, name, None,
+                      **({"share": share} if share is not None else {}))
             self.db.commit()
             return {"purged": f"{ns}/{_safe(name)}", "existed": cur.rowcount > 0}
 
     def deleted(self, namespace: str | None = None) -> list[dict]:
         """Deleted records that can be brought back, the latest deletion first.
 
-        For the user in the admin web: nothing is hidden here by `share`. A record that
+        For the user in the admin web: nothing is hidden here by `share`. A name deleted
+        twice was two records and is listed twice; `id` tells them apart. A record that
         was moved is not deleted, it lives elsewhere."""
         out = []
         with self._lock:
-            alive = set()
-            for nonce, ct in self.db.execute("SELECT nonce, ct FROM memories"):
+            # Before 1.10.0 a move left an ordinary delete behind. It shows as the same
+            # record written elsewhere just before.
+            written: dict[tuple, list] = {}
+            for ns, idx, ts, nonce, ct in self.db.execute(
+                    "SELECT namespace, name_idx, ts, nonce, ct FROM history"
+                    " WHERE action='write'"):
                 p = self.cipher.decrypt(nonce, ct)
-                alive.add((p["name"], p.get("created"), p.get("author")))
-            keys = self.db.execute("SELECT namespace, name_idx FROM history"
-                                   " EXCEPT SELECT namespace, name_idx FROM memories").fetchall()
-            for ns, idx in keys:
+                written.setdefault((p.get("created"), p.get("author"), p.get("content")),
+                                   []).append((ns, idx, datetime.fromisoformat(ts)))
+            for ns, idx in self.db.execute(
+                    "SELECT namespace, name_idx FROM history"
+                    " EXCEPT SELECT namespace, name_idx FROM memories").fetchall():
                 if namespace is not None and ns != namespace:
                     continue
-                life = next((x for x in reversed(self._lives(ns, idx)) if x["gov"]), None)
-                if life is None:
-                    continue
-                p = life["gov"]
-                _, ts, _, by, last = life["rows"][-1]
-                if ((last.get("note") or "").startswith(MOVED)
-                        or (p["name"], p.get("created"), p.get("author")) in alive):
-                    continue
-                out.append({"namespace": ns, "name": p["name"], "deleted": ts, "by": by,
-                            "description": p.get("description", ""),
-                            "type": p.get("type", "note"), "tags": p.get("tags") or [],
-                            "share": p.get("share"), "content": p["content"]})
-        out.sort(key=lambda m: m["deleted"], reverse=True)
+                for life in self._lives(ns, idx):
+                    p = life["gov"]
+                    if p is None or p.get("content") is None:
+                        continue
+                    hid, ts, _, by, last = life["rows"][-1]
+                    gone = datetime.fromisoformat(ts)
+                    if last.get("moved") or any(
+                            (n, i) != (ns, idx) and 0 <= (gone - at).total_seconds() <= 10
+                            for n, i, at in written.get(
+                                (p.get("created"), p.get("author"), p["content"]), ())):
+                        continue
+                    out.append({"id": hid, "namespace": ns, "name": p["name"], "deleted": ts,
+                                "by": by, "description": p.get("description", ""),
+                                "type": p.get("type", "note"), "tags": p.get("tags") or [],
+                                "share": p.get("share"), "content": p["content"]})
+        out.sort(key=lambda m: m["id"], reverse=True)
         return out
 
-    def restore_deleted(self, namespace: str, name: str) -> dict:
-        """Bring a deleted record back as it last was (the user, admin web)."""
-        return self.revert(namespace, name, -1, agent="user", _trusted=True)
+    def restore_deleted(self, deleted_id: int) -> dict:
+        """Bring a deleted record back as it last was (the user, admin web). `deleted_id`
+        is the `id` from deleted(). A record using the name now is never replaced."""
+        with self._lock:
+            row = self.db.execute("SELECT namespace, name_idx FROM history WHERE id=?",
+                                  (deleted_id,)).fetchone()
+            p = next((life["gov"] for life in (self._lives(*row) if row else ())
+                      if life["rows"] and life["rows"][-1][0] == deleted_id
+                      and not life["live"]), None)
+        if p is None or p.get("content") is None:
+            raise FileNotFoundError("there is no such deleted record")
+        return self.write(content=p["content"], description=p.get("description", ""),
+                          agent="user", namespace=row[0], name=p["name"],
+                          type=p.get("type", "note"), tags=p.get("tags"), _action="revert",
+                          _author=p.get("author"), _created=p.get("created"),
+                          _share=p.get("share"), reminder=p.get("reminder"),
+                          _trusted=True, _only_new=True)
 
-    def revert(self, namespace: str, name: str, version: int, *, agent: str,
-               _trusted: bool = False) -> dict:
-        """`_trusted` is the user bringing back a deleted record: `share` does not hide it
-        from them, and a record written under the name since is never replaced."""
-        viewer = None if _trusted else agent
+    def revert(self, namespace: str, name: str, version: int, *, agent: str) -> dict:
         with self._lock:
             lives = self._lives(namespace, self._idx(namespace, name))
-            if lives and lives[-1]["gov"] and not self.can_record(viewer, lives[-1]["gov"]):
-                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            if _trusted and lives and lives[-1]["live"]:
-                raise ValueError(f"{namespace}/{name} exists again")
             versions = [(life, p) for life in lives
-                        if life["gov"] is None or self.can_record(viewer, life["gov"])
+                        if life["gov"] is None or self.can_record(agent, life["gov"])
                         for _, _, _, _, p in life["rows"] if p.get("content") is not None]
         if not versions:
-            raise FileNotFoundError(f"no version with content: {namespace}/{name}")
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
         try:
             life, t = versions[version]
         except IndexError:
@@ -1219,7 +1238,7 @@ class SecureStore:
                           type=t.get("type", "note"), tags=t.get("tags"), _action="revert",
                           # approved when they were first used; the last record with a
                           # tag may be the very one that was deleted
-                          new_tags=t.get("tags"), _trusted=_trusted,
+                          new_tags=t.get("tags"),
                           _author=t.get("author"), _created=t.get("created"),
                           _share=share, reminder=t.get("reminder"))
 

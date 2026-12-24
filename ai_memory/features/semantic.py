@@ -88,6 +88,16 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def index_one(store, namespace: str, name: str, description: str, content: str) -> bool:
+    """Embed one record and store its vector. False when the model is not installed."""
+    if not embed.is_ready():
+        return False
+    record = {"name": name, "description": description, "content": content}
+    store.set_vector(namespace, name, embed.embed([embed.text_for(record)])[0],
+                     fingerprint(record), model=embed.MODEL_ID)
+    return True
+
+
 def _readable(vectors: dict, readable) -> dict:
     return vectors if readable is None else {k: v for k, v in vectors.items()
                                              if readable(k[0])}

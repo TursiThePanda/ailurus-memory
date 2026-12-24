@@ -80,7 +80,7 @@ _cache_lock = threading.Lock()
 # Every finding handed out recently, by id. The natural order for an agent is "fix it,
 # then say so" -- and by then the finding is gone from a fresh computation, so `fixed`
 # is checked against what was handed out, not against what is open now.
-_seen: dict[str, dict] = {}
+_seen: dict[tuple, dict] = {}  # by (agent, id): what one saw is not news for another
 SEEN_MAX = 5000
 
 # How long a `fixed` decision is kept after its record changed: it no longer hides
@@ -202,12 +202,14 @@ def all_findings(store, agent: str | None = None, readable=None) -> list[dict]:
     with _cache_lock:
         hit = _cache.get(agent)
         if hit and hit[0] == token and time.monotonic() - hit[1] < CACHE_SECONDS:
-            return hit[2]
+            # permissions may have changed since; the token does not cover them
+            return [f for f in hit[2]
+                    if all(readable(x.split("/", 1)[0]) for x in f["records"])]
     found = _compute(store, agent, readable)
     with _cache_lock:
         _cache[agent] = (token, time.monotonic(), found)
         for f in found:
-            _seen[f["id"]] = f
+            _seen[(agent, f["id"])] = f
         while len(_seen) > SEEN_MAX:
             _seen.pop(next(iter(_seen)))
     return found
@@ -295,11 +297,12 @@ def hints_for(store, namespace: str, name: str, agent: str | None = None,
 
 
 def resolve(store, items: list[dict], agent: str, agent_may_write=None,
-            readable=None) -> dict:
-    """Record decisions. Only ids of findings this agent can currently see are accepted,
+            readable=None, viewer: str | None = None) -> dict:
+    """Record decisions, signed by `agent`; `viewer` is whose findings these are (None =
+    not limited, as everywhere). Only ids of findings this agent can currently see are accepted,
     and only on records it may write -- a decision hides the item from everyone."""
     agent_may_write = agent_may_write or (lambda ns: True)
-    visible = {f["id"]: f for f in all_findings(store, agent, readable)}
+    visible = {f["id"]: f for f in all_findings(store, viewer, readable)}
     decided = decisions(store)
     updated = _updated(store)
     done, rejected = [], []
@@ -308,7 +311,7 @@ def resolve(store, items: list[dict], agent: str, agent_may_write=None,
         f = visible.get(fid)
         if f is None and outcome == "fixed":
             with _cache_lock:
-                f = _seen.get(fid)  # fixed first, reported second: already gone
+                f = _seen.get((viewer, fid))  # fixed first, reported second: already gone
             if f is not None and not all(readable(r.split("/", 1)[0]) if readable else True
                                          for r in f["records"]):
                 f = None

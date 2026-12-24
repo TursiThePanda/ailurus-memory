@@ -22,16 +22,14 @@ def _renamed(ref: str, old: str, new: str) -> str:
 KEEP_COPIES = 10
 
 
-def _safety_copy(store, what: str):
-    """A copy of the memory as it is, keeping the newest KEEP_COPIES of ours: each one is
-    the whole database, attachments included."""
-    snap = restore.safety_copy(store, f"before-namespace-{what}")
+def _rotate(snap) -> None:
+    """Keep the newest KEEP_COPIES of our copies: each is the whole database, attachments
+    included. Only after the change went through, so a refused one costs no old copy."""
     ours = sorted(restore.snapshot_dir().glob("before-namespace-*.db"),
                   key=lambda p: p.stat().st_mtime, reverse=True)
     for old in ours[KEEP_COPIES:]:
         if old != snap:
             restore.discard(old)
-    return snap
 
 
 def _decisions_after(store, old: str, new: str) -> list[tuple[str, str, dict]]:
@@ -69,12 +67,13 @@ def rename(store, old: str, new: str) -> dict:
     if ref and len(_renamed(ref, old, new)) > instructions.MAX_ONBOARDING_CHARS:
         raise ValueError("the name is too long for the onboarding record")
     carried = _decisions_after(store, old, new)
-    snap = _safety_copy(store, "rename")
+    snap = restore.safety_copy(store, "before-namespace-rename")
     try:
         done = store.rename_namespace(old, asked)
     except BaseException:
         restore.discard(snap)  # nothing changed, so there is nothing to go back from
         raise
+    _rotate(snap)
     upkeep.invalidate()
 
     if ref and _renamed(ref, old, new) != ref:
@@ -91,11 +90,12 @@ def rename(store, old: str, new: str) -> dict:
 
 def delete(store, namespace: str) -> dict:
     """Delete a namespace's records. Returns the counts plus the safety copy's path."""
-    snap = _safety_copy(store, "delete")
+    snap = restore.safety_copy(store, "before-namespace-delete")
     try:
         done = store.delete_namespace(namespace)
     except BaseException:
         restore.discard(snap)
         raise
+    _rotate(snap)
     upkeep.invalidate()
     return {**done, "snapshot": str(snap)}

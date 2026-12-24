@@ -298,7 +298,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | tool | what it does |
 |---|---|
 | `memory_history` | Version history of one record (who/when/what), oldest to newest. |
-| `memory_revert` | Restore a record to the content of the given version (index from memory_history; 0 = oldest, -1 = previous). |
+| `memory_revert` | Restore a record to the content of the given version (index from memory_history, counting only the versions that have content; 0 = oldest, -1 = the newest one). |
 | `memory_audit` | The timeline: who changed what, when and why, across the whole memory, newest first. Each row names the sections that changed and carries the writer's `note`; `group="day"` gives one entry per day and record (see *The timeline*). |
 | `memory_lint` | Hygiene check over the memory: broken [[links]], records still marked as unfinished, untagged records, empty or duplicated descriptions. Each finding has an `id` and a `fix`; `resolve=[{id, outcome}]` records a decision so the item is not raised again (see *Memory upkeep*). |
 | `memory_overlaps` | Pairs of records that appear to cover the same ground — candidates for merging. |

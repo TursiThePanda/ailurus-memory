@@ -105,13 +105,17 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 
         # attachments: from another machine only the inbox, and no choice of target
         out = server.ATTACHMENT_OUT = os.path.join(tmp, "att")
-        os.makedirs(server._inbox())
+        try:
+            server.memory_attach("notes", "j", "nothing.txt")
+        except ValueError:
+            pass
+        assert os.path.isdir(server._inbox()), "the folder named in the error must exist"
         key, victim = os.path.join(tmp, "key"), os.path.join(tmp, "victim")
         for path, text in ((key, "private"), (victim, "untouched"),
                            (os.path.join(server._inbox(), "ok.txt"), "fine")):
             with open(path, "w") as fh:
                 fh.write(text)
-        paths = [key, "../../key", "~/key"]
+        paths = [key, "../../key", "~/key", "//host/share/key", "\\\\host\\share\\key"]
         try:
             os.symlink(key, os.path.join(server._inbox(), "link"))
             paths.append("link")
@@ -140,6 +144,19 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             server.from_this_machine.reset(here)
         assert open(victim).read() == "fine", "on the same machine nothing changes"
 
+        # a move leaves no trace of where to, and never writes over a record
+        s.write(content="m", description="m", agent="user", namespace="notes", name="m")
+        s.write(content="k", description="k", agent="user", namespace="shared", name="k")
+        try:
+            server.memory_move("notes", "m", "shared", "k")
+            raise SystemExit("a move replaced an existing record")
+        except ValueError:
+            pass
+        assert s.read("shared", "k")["content"] == "k" and s.read("notes", "m")
+        server.memory_move("notes", "m", "shared", "secret-target")
+        assert "secret-target" not in str(s.history("notes", "m"))
+        assert "m" not in [d["name"] for d in s.deleted("notes")]
+
         # look-alikes stay within what the agent may read
         from ai_memory.features import embed
         import numpy as np
@@ -165,16 +182,26 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     async def inner(scope, receive, send):
         seen.append(server.from_this_machine.get())
 
-    async def ask(client, *headers):
+    async def ask(client, *headers, state=None):
         await server.BearerAuthMiddleware(inner, s)(
-            {"type": "http", "path": "/mcp", "query_string": b"", "client": (client, 1),
+            {"type": "http", "path": "/mcp", "query_string": b"", "client": (client, 1), "state": state or {},
              "headers": [(b"authorization", b"Bearer " + key_bytes), *headers]}, None, None)
 
     key_bytes = s.rotate_key("Bot - X").encode()
     asyncio.run(ask("127.0.0.1"))
     asyncio.run(ask("192.168.1.5"))
     asyncio.run(ask("127.0.0.1", (b"X-Forwarded-For", b"192.168.1.5")))
-    assert seen == [True, False, False], seen
+    asyncio.run(ask("127.0.0.1", (b"Via", b"1.1 proxy")))
+    asyncio.run(ask("127.0.0.1", state={"proxied": True}))
+    assert seen == [True, False, False, False, False], seen
+
+    # --- a refusal reaches the agent in words (the SDK passes on ToolError only) ---
+    from mcp.server.mcpserver.exceptions import ToolError
+    try:
+        asyncio.run(server.mcp.call_tool("memory_read", {"namespace": "x", "name": "y"}))
+        raise SystemExit("no error")
+    except ToolError as e:
+        assert "memory does not exist" in str(e) or "access denied" in str(e), e
     print("this machine or another OK")
     s.close()
 
