@@ -213,7 +213,7 @@ claude mcp add ai-memory --transport http http://localhost:8080/mcp \
 ```
 
 ## Admin web
-Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log in with the master passphrase; `ai-memory start` brings it up). Sessions last 8 hours at most and expire after 30 minutes idle; after 5 wrong passphrases the login is throttled. There: agent and key management, the permission matrix, and a **memory browser** (the content is decrypted only here, in the browser, never on disk). It filters by namespace, type and tag, searches full text, and every row expands to show the record's parameters. Opening a record gives an editor for its description, type, tags, content and per-record permissions, with the full history underneath. Tags can be renamed or deleted from the UI. Sign-in with your master passphrase, a session cookie, CSRF protection, dark mode, English with a switch to Czech.
+Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log in with the master passphrase; `ai-memory start` brings it up). Sessions last 8 hours at most and expire after 30 minutes idle; after 5 wrong passphrases the login is throttled. There: agent and key management, the permission matrix, and a **memory browser** (the content is decrypted only here, in the browser, never on disk). It filters by namespace, type and tag, searches full text, and every row expands to show the record's parameters. Opening a record gives an editor for its description, type, tags, content and per-record permissions, with the full history underneath. **Deleted** lists the deleted records, shows what was in them and restores one or many at once, without their attachments. Tags can be renamed or deleted from the UI. So can whole namespaces, except `shared`: a rename takes the history, attachments and permissions along and corrects links inside the memory, and the memory is saved to a file before either change. Sign-in with your master passphrase, a session cookie, CSRF protection, dark mode, English with a switch to Czech.
 
 ### AI instructions (since 1.3.0)
 The **AI instructions** page holds the text every agent receives when it connects (the `instructions` field of the MCP `initialize` response), before the index of record names. It starts as the built-in default, which follows new releases; once you save your own text it is kept as written, and the page shows the current default next to it so you can copy improvements over by hand. **Restore the default** goes back.
@@ -298,7 +298,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | tool | what it does |
 |---|---|
 | `memory_history` | Version history of one record (who/when/what), oldest to newest. |
-| `memory_revert` | Restore a record to the content of the given version (index from memory_history; 0 = oldest, -1 = previous). |
+| `memory_revert` | Restore a record to the content of the given version (index from memory_history, counting only the versions that have content; 0 = oldest, -1 = the newest one). |
 | `memory_audit` | The timeline: who changed what, when and why, across the whole memory, newest first. Each row names the sections that changed and carries the writer's `note`; `group="day"` gives one entry per day and record (see *The timeline*). |
 | `memory_lint` | Hygiene check over the memory: broken [[links]], records still marked as unfinished, untagged records, empty or duplicated descriptions. Each finding has an `id` and a `fix`; `resolve=[{id, outcome}]` records a decision so the item is not raised again (see *Memory upkeep*). |
 | `memory_overlaps` | Pairs of records that appear to cover the same ground — candidates for merging. |
@@ -368,7 +368,8 @@ nobody asks twice. An agent can only decide about records it may write.
 
 You do not have to do anything. The overview shows one line ("Upkeep: 4 open, 2 fixed by
 agents in the last 7 days"); it leads to a page listing what is open and what was
-decided, where you can **Reopen** a decision or **Leave** an item for good.
+decided, where you can **Reopen** a decision or **Leave** an item for good. Pairs of
+similar records can be ticked and left all at once.
 
 Nothing here edits a record by itself: the agent does, in a conversation you are part
 of. A memory read aloud by a voice assistant is a good one to leave this off for.
@@ -473,6 +474,7 @@ In the admin web each record has an Attachments panel: upload, download, delete,
 
 Three decisions worth knowing:
 
+- **Paths are on the computer that runs the memory.** An agent on that computer can attach any file it names. An agent connecting from another one can attach only files from the `inbox` folder inside the attachments folder (Settings, Installation, shows where that is) and cannot choose where an attachment is written. To add a file from your own computer, use the record's page in the admin web.
 - **Agents get a path, never the bytes.** An image base64-encoded into a conversation can cost more context than every record in the store put together, and usually the agent only needs to know the file exists. `memory_attachment_get` writes it to `~/.cache/ai-memory/attachments` and hands back the path.
 - **Attachments inherit the record's visibility.** There is no separate ACL: a file that outlived its record's `share` restriction, or the record's deletion, would be a hole in the per-record permissions. Deleting a record deletes its files; **a move re-points them first**, or promoting a record to `shared` would silently throw its diagram away.
 - **Downloads are always `Content-Disposition: attachment` with `nosniff`.** An attachment is arbitrary user-supplied content; rendering an uploaded `.html` or `.svg` inline would run script in the admin session's origin.

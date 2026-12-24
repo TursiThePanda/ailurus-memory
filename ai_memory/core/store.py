@@ -52,6 +52,25 @@ def _safe(name: str) -> str:
     return c
 
 
+def normalize_permissions(perms: dict | None) -> dict:
+    """Permission keys in the form records are stored under.
+
+    A namespace is always slugified on its way into the store ("Claude - MAC" becomes
+    "claude-mac"), but until 1.9.2 a permission kept the name as it was typed. The two
+    never met: a "none" set on "Work" protected nothing. Applied on every READ of the
+    permissions, so it also covers stores and backups written before the fix.
+
+    "*" is the default, not a namespace, and stays as it is. When two spellings meet
+    in one name the stricter one wins: a refusal somebody set must not be lost.
+    """
+    out: dict = {}
+    for ns, perm in (perms or {}).items():
+        key = "*" if ns == "*" else slugify(ns)
+        perm = perm if perm in PERMS else "none"
+        out[key] = min(out.get(key, perm), perm, key=PERMS.index)
+    return out
+
+
 class SecureStore:
     def __init__(self, path: str, passphrase: str) -> None:
         self.path = str(Path(path).expanduser())
@@ -228,6 +247,37 @@ class SecureStore:
             return True
         return agent in share
 
+    def _lives(self, namespace: str, idx: str) -> list[dict]:
+        """A record's history split into lives (caller holds the lock), oldest first.
+
+        A name can be used again after a delete, by anybody who may write here. Those
+        are different records, so each life is judged by its own state: `gov` is the
+        payload that says who may see it, which is the live record for the present life
+        and the last full version for one that was deleted. `rows` are
+        (id, ts, action, agent, payload)."""
+        lives: list[dict] = [{"rows": [], "gov": None, "live": False}]
+        for hid, ts, action, by, nonce, ct in self.db.execute(
+                "SELECT id, ts, action, agent, nonce, ct FROM history"
+                " WHERE namespace=? AND name_idx=? ORDER BY id", (_safe(namespace), idx)):
+            p = self.cipher.decrypt(nonce, ct)
+            lives[-1]["rows"].append((hid, ts, action, by, p))
+            if p.get("content") is not None or (  # a purge leaves only its restriction
+                    lives[-1]["gov"] is None and p.get("share") is not None):
+                lives[-1]["gov"] = p
+            if action in ("delete", "purge"):
+                lives.append({"rows": [], "gov": None, "live": False})
+        row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=? AND name_idx=?",
+                              (_safe(namespace), idx)).fetchone()
+        if row:
+            lives[-1].update(gov=self.cipher.decrypt(*row), live=True)
+        elif not lives[-1]["rows"]:
+            lives.pop()
+        return lives
+
+    def _visible_lives(self, namespace: str, idx: str, agent: str | None) -> list[dict]:
+        return [life for life in self._lives(namespace, idx)
+                if life["gov"] is None or self.can_record(agent, life["gov"])]
+
     def _get_payload(self, namespace: str, name: str):
         idx = self._idx(namespace, name)
         row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=? AND name_idx=?",
@@ -237,8 +287,9 @@ class SecureStore:
         return self.cipher.decrypt(row[0], row[1])
 
     def _log(self, action: str, agent: str, namespace: str, name: str,
-             payload: dict | None, note: str | None = None) -> None:
-        body = payload if payload is not None else {"name": _safe(name), "content": None}
+             payload: dict | None, note: str | None = None, **extra) -> None:
+        body = (payload if payload is not None
+                else {"name": _safe(name), "content": None, **extra})
         # `note` is the writer's one-line "why" (1.7.0). It belongs to this VERSION, not
         # to the record, so it lives in the history row only and never in `memories`.
         note = (note or "").strip()
@@ -251,24 +302,34 @@ class SecureStore:
             (_now(), _safe(namespace), self._idx(namespace, name), action, agent, nonce, ct))
 
     # ---------- tags ----------
-    def known_tags(self) -> dict[str, int]:
+    def known_tags(self, viewer: str | None = None) -> dict[str, int]:
         """Existing tags with a record count. Derived from the data — a tag comes into
-        existence with its first use and disappears with its last."""
+        existence with its first use and disappears with its last.
+
+        With a `viewer`, only from the records that agent may read: a tag can name a
+        client or a project just as well as a record can."""
         counts: dict[str, int] = {}
         with self._lock:
-            rows = self.db.execute("SELECT nonce, ct FROM memories").fetchall()
-        for nonce, ct in rows:
-            for t in self.cipher.decrypt(nonce, ct).get("tags", []):
+            rows = self.db.execute("SELECT namespace, nonce, ct FROM memories").fetchall()
+        readable = {ns: viewer is None or self.can(viewer, ns, "r") for ns in {x[0] for x in rows}}
+        for ns, nonce, ct in rows:
+            if not readable[ns]:
+                continue
+            p = self.cipher.decrypt(nonce, ct)
+            if not self.can_record(viewer, p):
+                continue
+            for t in p.get("tags", []):
                 counts[t] = counts.get(t, 0) + 1
         return dict(sorted(counts.items()))
 
-    def _check_tags(self, tags: list[str] | None, new_tags: list[str] | None) -> None:
+    def _check_tags(self, tags: list[str] | None, new_tags: list[str] | None,
+                    viewer: str | None = None) -> None:
         """A new tag may only appear if the caller declares it in `new_tags` (meaning the
         user approved it). Prevents the taxonomy from fragmenting into 'net' / 'network' /
         'networking' depending on which model happens to be writing."""
         if not tags:
             return
-        known = self.known_tags()
+        known = self.known_tags(viewer)
         allowed = set(new_tags or [])
         unknown = [t for t in tags if t not in known and t not in allowed]
         if unknown:
@@ -310,13 +371,14 @@ class SecureStore:
               new_tags: list[str] | None = None, _trusted: bool = False,
               _action: str = "write", _author: str | None = None,
               _created: str | None = None, _share: list[str] | None = None,
-              note: str | None = None, reminder: dict | None = None) -> dict:
-        """`_author`/`_created`/`_share` carry provenance and the user's sharing
+              note: str | None = None, reminder: dict | None = None,
+               _viewer: str | None = None, _only_new: bool = False) -> dict:
+        """`_only_new` refuses to replace a record that exists. `_author`/`_created`/`_share` carry provenance and the user's sharing
         setting over when a record is recreated elsewhere (a move) — without them the
         mover would become the author, the creation date would reset to now, and a
         restricted record would silently become visible to everyone."""
         if not _trusted:
-            self._check_tags(tags, new_tags)
+            self._check_tags(tags, new_tags, _viewer)
         with self._lock:
             namespace = _safe(namespace or agent or "shared")
             name = _safe(name or slugify(description)[:60])
@@ -324,6 +386,8 @@ class SecureStore:
             existing = self._get_payload(namespace, name)
             if existing and not self.can_record(None if _trusted else agent, existing):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+            if existing and _only_new:
+                raise ValueError(f"{namespace}/{name} already exists")
             created = existing["created"] if existing else (_created or now)
             author = existing["author"] if existing else (_author or agent)
             # the payload is rebuilt from scratch here, so anything the caller does not
@@ -359,13 +423,14 @@ class SecureStore:
                type: str | None = None, tags: list[str] | None = None,
                new_tags: list[str] | None = None, _trusted: bool = False,
                share: list[str] | None = None, _set_share: bool = False,
-               note: str | None = None, reminder: dict | None = None) -> dict:
+               note: str | None = None, reminder: dict | None = None,
+               _viewer: str | None = None) -> dict:
         """`share` is only honoured together with `_trusted` and `_set_share` — it is
         the user's control, set from the admin web. An agent must never be able to
         widen (or narrow) who can see a record; otherwise a model could simply grant
         itself access to something the user restricted."""
         if not _trusted:
-            self._check_tags(tags, new_tags)
+            self._check_tags(tags, new_tags, _viewer)
         if _set_share and not _trusted:
             raise PermissionError("share can only be set by the user, not by an agent")
         with self._lock:
@@ -579,7 +644,7 @@ class SecureStore:
         return bytes(v).decode() if v else ""
 
     def delete(self, namespace: str, name: str, *, agent: str,
-               _trusted: bool = False) -> dict:
+               _trusted: bool = False, _moved: bool = False) -> dict:
         with self._lock:
             p = self._get_payload(namespace, name)
             if p is not None and not self.can_record(None if _trusted else agent, p):
@@ -599,7 +664,8 @@ class SecureStore:
             # A MOVE must therefore call move_attachments() BEFORE deleting the source.
             self.db.execute("DELETE FROM attachments WHERE namespace=? AND name_idx=?",
                             (_safe(namespace), idx))
-            self._log("delete", agent, namespace, name, None)
+            self._log("delete", agent, namespace, name, None,
+                      **({"moved": True} if _moved else {}))
             self.db.commit()
             return {"deleted": f"{_safe(namespace)}/{_safe(name)}"}
 
@@ -755,20 +821,14 @@ class SecureStore:
 
     # ---------- history ----------
     def history(self, namespace: str, name: str, *, agent: str | None = None) -> list[dict]:
-        idx = self._idx(namespace, name)
         with self._lock:
-            # the current record governs: history holds older payloads, and an agent
-            # that may not see the record now must not reach its past versions either
-            current = self._get_payload(namespace, name)
-            if current is not None and not self.can_record(agent, current):
-                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            rows = self.db.execute(
-                "SELECT ts, action, agent, nonce, ct FROM history"
-                " WHERE namespace=? AND name_idx=? ORDER BY id",
-                (_safe(namespace), idx)).fetchall()
+            # an agent that may not see the record now must not reach its past versions
+            # either, and deleting a restricted record must not be what opens it
+            seen = self._visible_lives(namespace, self._idx(namespace, name), agent)
+        if not seen:  # the same answer for a hidden name and one never used
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
         out = []
-        for ts, action, by, nonce, ct in rows:
-            p = self.cipher.decrypt(nonce, ct)
+        for _, ts, action, by, p in (row for life in seen for row in life["rows"]):
             out.append({"ts": ts, "action": action, "agent": by,
                         "description": p.get("description", ""), "type": p.get("type", "note"),
                         "tags": p.get("tags", []), "content": p.get("content"),
@@ -816,23 +876,20 @@ class SecureStore:
         params.append(max(1, min(limit, 500)))
         with self._lock:
             rows = self.db.execute(sql, params).fetchall()
-            hidden = set()
+            allowed = None
             if viewer is not None:
-                # a record that still exists and is restricted must not show up here;
-                # deleted records have no `share` left to consult, so they stay visible
-                # (their namespace ACL is enforced by the caller)
-                for ns_, nonce_, ct_ in self.db.execute(
-                        "SELECT namespace, nonce, ct FROM memories").fetchall():
-                    p_ = self.cipher.decrypt(nonce_, ct_)
-                    if not self.can_record(viewer, p_):
-                        hidden.add((ns_, p_.get("name")))
+                # a restricted record must not show up here, whether it still exists or
+                # was deleted: rows without content (a delete, an attachment) name it too
+                allowed = {row[0] for ns_, idx_ in {(x[1], x[7]) for x in rows}
+                           for life in self._visible_lives(ns_, idx_, viewer)
+                           for row in life["rows"]}
         out = []
         for ts, ns, action, ag, nonce, ct, hid, idx in rows:
             try:
                 p = self.cipher.decrypt(nonce, ct)
             except Exception:
                 continue
-            if (ns, p.get("name")) in hidden:
+            if allowed is not None and hid not in allowed:
                 continue
             row = {"ts": ts, "action": action, "agent": ag, "namespace": ns,
                    "name": p.get("name", "?"), "description": p.get("description", "")}
@@ -868,6 +925,179 @@ class SecureStore:
         with self._lock:
             return [r[0] for r in self.db.execute(
                 "SELECT DISTINCT namespace FROM history").fetchall()]
+
+    # ---------- whole namespaces (user authority, admin web only) ----------
+    def namespaces(self) -> dict[str, dict]:
+        """Every namespace this store knows, with what it holds.
+
+        A namespace is not an object, only a word on each record, so it is collected
+        from everything that mentions one: records, history (what was deleted can be
+        brought back), agents' own names and permissions set by hand."""
+        with self._lock:
+            return self._namespaces()
+
+    def _namespaces(self) -> dict[str, dict]:  # caller holds the lock
+        out: dict[str, dict] = {}
+
+        def entry(ns):
+            return out.setdefault(ns, {"records": 0, "history": 0, "own": [], "set": []})
+
+        for ns, n in self.db.execute(
+                "SELECT namespace, count(*) FROM memories GROUP BY namespace"):
+            entry(ns)["records"] = n
+        for ns, n in self.db.execute(
+                "SELECT namespace, count(DISTINCT name_idx) FROM history GROUP BY namespace"):
+            entry(ns)["history"] = n
+        entry("shared")
+        for name, nonce, ct in self.db.execute("SELECT name, nonce, ct FROM agents"):
+            entry(slugify(name))["own"].append(name)
+            for ns in normalize_permissions(self.cipher.decrypt(nonce, ct).get("permissions")):
+                if ns != "*":
+                    entry(ns)["set"].append(name)
+        return dict(sorted(out.items()))
+
+    def _save_permissions(self, agent: str, rec: dict, perms: dict) -> None:
+        nonce, ct = self.cipher.encrypt({**rec, "permissions": perms})
+        self.db.execute("UPDATE agents SET nonce=?, ct=? WHERE name=?", (nonce, ct, agent))
+
+    def rename_namespace(self, old: str, new: str, *, agent: str = "user") -> dict:
+        """Move a whole namespace to a new name, in one transaction.
+
+        Not a plain UPDATE of the column: a record is found through a blind index over
+        "namespace/name", so every row of every table needs a new index, and for that
+        its name has to be read out of the encrypted payload first. A row that cannot be
+        read stops the whole operation; a half-renamed namespace would be lost data.
+
+        Everything moves: records, history (deleted records too), attachments, vectors,
+        read counters, and who may do what. Records that point here by full name
+        (`[[old/name]]`, a reminder's `about`) are corrected, wherever they are.
+        """
+        old, asked = _safe(old), "-".join(new.lower().split())
+        new = _safe(new)
+        if asked != new:  # "Büro" would become "b-ro", "???" the namespace "memory"
+            raise ValueError("a namespace name can only have the letters a to z, digits "
+                             "and single hyphens")
+        if old == new:
+            raise ValueError("the new name is the same as the old one")
+        if "shared" in (old, new):
+            raise ValueError("'shared' is built in: it cannot be renamed or replaced")
+        link = re.compile(r"\[\[\s*" + re.escape(old) + "/")
+        note = f"namespace {old} renamed to {new}"
+        with self._lock:
+            try:
+                known = self._namespaces()
+                if not known.get(old, {}).get("records") and not known.get(old, {}).get("history"):
+                    raise FileNotFoundError(f"namespace does not exist: {old}")
+                target = known.get(new, {})
+                if target.get("records") or target.get("history"):
+                    raise ValueError(f"'{new}' already exists (or its deleted records can still be "
+                                     "restored); renaming never merges two namespaces")
+                if target.get("own"):
+                    raise ValueError(f"'{new}' is the own namespace of the agent "
+                                     f"'{target['own'][0]}'")
+                names: dict[str, str] = {}
+                for table in ("history", "memories"):
+                    for idx, nonce, ct in self.db.execute(
+                            f"SELECT name_idx, nonce, ct FROM {table} WHERE namespace=?",
+                            (old,)).fetchall():
+                        if idx not in names or table == "memories":
+                            names[idx] = self.cipher.decrypt(nonce, ct)["name"]
+                for (idx,) in self.db.execute(
+                        "SELECT DISTINCT name_idx FROM attachments WHERE namespace=?", (old,)):
+                    if idx not in names:
+                        raise ValueError("an attachment belongs to no known record; "
+                                         "nothing was changed")
+                for idx, name in names.items():
+                    for table in ("memories", "history", "vectors", "attachments", "reads"):
+                        self.db.execute(
+                            f"UPDATE {table} SET namespace=?, name_idx=?"
+                            " WHERE namespace=? AND name_idx=?",
+                            (new, self._idx(new, name), old, idx))
+                for table in ("vectors", "reads"):  # derived data of nothing
+                    self.db.execute(f"DELETE FROM {table} WHERE namespace=?", (old,))
+
+                moved = fixed = 0
+                for ns, idx, nonce, ct in self.db.execute(
+                        "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall():
+                    p = self.cipher.decrypt(nonce, ct)
+                    text = p.get("content") or ""
+                    about = (p.get("reminder") or {}).get("about") or []
+                    abouts = [f"{new}/{x.split('/', 1)[1]}" if x.startswith(old + "/") else x
+                              for x in about]
+                    if link.search(text) or abouts != about:
+                        p["content"] = link.sub(f"[[{new}/", text)
+                        if about:
+                            p["reminder"] = {**p["reminder"], "about": abouts}
+                        # `updated` and `verified` stay: what the record says did not change
+                        nonce, ct = self.cipher.encrypt(p)
+                        self.db.execute("UPDATE memories SET nonce=?, ct=?"
+                                        " WHERE namespace=? AND name_idx=?", (nonce, ct, ns, idx))
+                        self._log("update", agent, ns, p["name"], p, note)
+                        fixed += 1
+                    if ns == new:
+                        # without `content`: it is an event, not a version to return to
+                        self._log("rename", agent, new, p["name"],
+                                  {"name": p["name"], "description": p.get("description", "")},
+                                  note)
+                        moved += 1
+
+                for name, nonce, ct in self.db.execute(
+                        "SELECT name, nonce, ct FROM agents").fetchall():
+                    rec = self.cipher.decrypt(nonce, ct)
+                    perms = normalize_permissions(rec.get("permissions"))
+                    perms.pop(new, None)
+                    if old in perms:
+                        perms[new] = perms[old]
+                        # The old name keeps a permission stricter than the default. An
+                        # agent that still uses the name creates the namespace again, and
+                        # that one must not be more open than this one was.
+                        default = perms.get("*", "none")
+                        if (slugify(name) != old
+                                and PERMS.index(perms[old]) >= PERMS.index(default)):
+                            del perms[old]
+                    self._save_permissions(name, rec, perms)
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+        return {"from": old, "to": new, "records": moved, "references": fixed}
+
+    def delete_namespace(self, namespace: str, *, agent: str = "user") -> dict:
+        """Delete every record of a namespace, in one transaction.
+
+        The same as deleting them one by one: the history stays, so each can be brought
+        back; attachments do not. Permissions stay as well, because they still guard
+        that history. A namespace with nothing left in it at all (no records, no
+        history) is only a leftover permission, and that is what is removed then."""
+        ns = _safe(namespace)
+        if ns == "shared":
+            raise ValueError("'shared' is built in: it cannot be deleted")
+        with self._lock:
+            try:
+                known = self._namespaces().get(ns)
+                if known is None:
+                    raise FileNotFoundError(f"namespace does not exist: {ns}")
+                rows = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?",
+                                       (ns,)).fetchall()
+                names = [self.cipher.decrypt(*row)["name"] for row in rows]
+                files = self.db.execute("SELECT count(*) FROM attachments WHERE namespace=?",
+                                        (ns,)).fetchone()[0]
+                for table in ("memories", "vectors", "attachments"):
+                    self.db.execute(f"DELETE FROM {table} WHERE namespace=?", (ns,))
+                for name in names:
+                    self._log("delete", agent, ns, name, None)
+                if not known["records"] and not known["history"]:
+                    for name in known["set"]:
+                        rec = self._agent_rec(name)
+                        perms = normalize_permissions(rec.get("permissions"))
+                        if slugify(name) != ns:
+                            perms.pop(ns, None)
+                        self._save_permissions(name, rec, perms)
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+        return {"namespace": ns, "records": len(names), "attachments": files}
 
     def purge(self, namespace: str, name: str, *, agent: str = "system",
               only_type: str | None = None, check=None) -> dict:
@@ -921,23 +1151,96 @@ class SecureStore:
                                 (ns, idx))
             self.db.execute("DELETE FROM history WHERE namespace=? AND name_idx=? AND id>?",
                             (ns, idx, floor))
-            self._log("purge", agent, namespace, name, None)
+            share = (p or {}).get("share")  # the row still names the record
+            self._log("purge", agent, namespace, name, None,
+                      **({"share": share} if share is not None else {}))
             self.db.commit()
             return {"purged": f"{ns}/{_safe(name)}", "existed": cur.rowcount > 0}
 
+    def deleted(self, namespace: str | None = None) -> list[dict]:
+        """Deleted records that can be brought back, the latest deletion first.
+
+        For the user in the admin web: nothing is hidden here by `share`. A name deleted
+        twice was two records and is listed twice; `id` tells them apart. A record that
+        was moved is not deleted, it lives elsewhere."""
+        out = []
+        with self._lock:
+            # Before 1.10.0 a move left an ordinary delete behind. It shows as the same
+            # record written elsewhere just before.
+            written: dict[tuple, list] = {}
+            for ns, idx, ts, nonce, ct in self.db.execute(
+                    "SELECT namespace, name_idx, ts, nonce, ct FROM history"
+                    " WHERE action='write'"):
+                p = self.cipher.decrypt(nonce, ct)
+                written.setdefault((p.get("created"), p.get("author"), p.get("content")),
+                                   []).append((ns, idx, datetime.fromisoformat(ts)))
+            for ns, idx in self.db.execute(
+                    "SELECT namespace, name_idx FROM history"
+                    " EXCEPT SELECT namespace, name_idx FROM memories").fetchall():
+                if namespace is not None and ns != namespace:
+                    continue
+                for life in self._lives(ns, idx):
+                    p = life["gov"]
+                    if p is None or p.get("content") is None:
+                        continue
+                    hid, ts, _, by, last = life["rows"][-1]
+                    gone = datetime.fromisoformat(ts)
+                    if last.get("moved") or any(
+                            (n, i) != (ns, idx) and 0 <= (gone - at).total_seconds() <= 10
+                            for n, i, at in written.get(
+                                (p.get("created"), p.get("author"), p["content"]), ())):
+                        continue
+                    out.append({"id": hid, "namespace": ns, "name": p["name"], "deleted": ts,
+                                "by": by, "description": p.get("description", ""),
+                                "type": p.get("type", "note"), "tags": p.get("tags") or [],
+                                "share": p.get("share"), "content": p["content"]})
+        out.sort(key=lambda m: m["id"], reverse=True)
+        return out
+
+    def restore_deleted(self, deleted_id: int) -> dict:
+        """Bring a deleted record back as it last was (the user, admin web). `deleted_id`
+        is the `id` from deleted(). A record using the name now is never replaced."""
+        with self._lock:
+            row = self.db.execute("SELECT namespace, name_idx FROM history WHERE id=?",
+                                  (deleted_id,)).fetchone()
+            p = next((life["gov"] for life in (self._lives(*row) if row else ())
+                      if life["rows"] and life["rows"][-1][0] == deleted_id
+                      and not life["live"]), None)
+        if p is None or p.get("content") is None:
+            raise FileNotFoundError("there is no such deleted record")
+        return self.write(content=p["content"], description=p.get("description", ""),
+                          agent="user", namespace=row[0], name=p["name"],
+                          type=p.get("type", "note"), tags=p.get("tags"), _action="revert",
+                          _author=p.get("author"), _created=p.get("created"),
+                          _share=p.get("share"), reminder=p.get("reminder"),
+                          _trusted=True, _only_new=True)
+
     def revert(self, namespace: str, name: str, version: int, *, agent: str) -> dict:
-        versions = [h for h in self.history(namespace, name, agent=agent)
-                    if h.get("content") is not None]
+        with self._lock:
+            lives = self._lives(namespace, self._idx(namespace, name))
+            versions = [(life, p) for life in lives
+                        if life["gov"] is None or self.can_record(agent, life["gov"])
+                        for _, _, _, _, p in life["rows"] if p.get("content") is not None]
         if not versions:
-            raise FileNotFoundError(f"no version with content: {namespace}/{name}")
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
         try:
-            t = versions[version]
+            life, t = versions[version]
         except IndexError:
             raise IndexError(f"version {version} does not exist (there are {len(versions)})")
+        # Bringing a record back must not lift the restriction the user put on it, and
+        # write() keeps the restriction of whatever lives under the name now.
+        share = (life["gov"] or {}).get("share")
+        if lives[-1]["live"] and life is not lives[-1] and share is not None:
+            raise ValueError("this version belongs to an earlier, restricted record of the "
+                             "same name; move or delete the present one first")
         return self.write(content=t["content"], description=t.get("description", ""),
                           agent=agent, namespace=namespace, name=name,
                           type=t.get("type", "note"), tags=t.get("tags"), _action="revert",
-                          reminder=t.get("reminder"))
+                          # approved when they were first used; the last record with a
+                          # tag may be the very one that was deleted
+                          new_tags=t.get("tags"),
+                          _author=t.get("author"), _created=t.get("created"),
+                          _share=share, reminder=t.get("reminder"))
 
     # ---------- auth (agents / keys / permissions) ----------
     def _agent_rec(self, name: str):
@@ -985,7 +1288,8 @@ class SecureStore:
             if self.db.execute("SELECT 1 FROM agents WHERE name=?", (name,)).fetchone():
                 raise ValueError(f"agent '{name}' already exists")
             key = KEY_PREFIX + secrets.token_hex(24)
-            perms = permissions or {name: "rw", "shared": "rw", "*": "r"}
+            perms = normalize_permissions(permissions
+                                          or {name: "rw", "shared": "rw", "*": "r"})
             nonce, ct = self.cipher.encrypt({"permissions": perms, "created": _now()})
             self.db.execute("INSERT INTO agents (name, key_idx, nonce, ct) VALUES (?,?,?,?)",
                             (name, self.cipher.blind_index("key:" + key), nonce, ct))
@@ -1022,7 +1326,8 @@ class SecureStore:
         out = []
         for name, nonce, ct in rows:
             rec = self.cipher.decrypt(nonce, ct)
-            out.append({"name": name, "permissions": rec.get("permissions", {}),
+            out.append({"name": name,
+                        "permissions": normalize_permissions(rec.get("permissions")),
                         "created": rec.get("created", "")})
         return out
 
@@ -1033,7 +1338,9 @@ class SecureStore:
             rec = self._agent_rec(name)
             if rec is None:
                 raise KeyError(name)
-            rec.setdefault("permissions", {})[namespace] = perm
+            perms = normalize_permissions(rec.get("permissions"))
+            perms["*" if namespace == "*" else _safe(namespace)] = perm
+            rec["permissions"] = perms
             nonce, ct = self.cipher.encrypt(rec)
             self.db.execute("UPDATE agents SET nonce=?, ct=? WHERE name=?", (nonce, ct, name))
             self.db.commit()
@@ -1045,6 +1352,9 @@ class SecureStore:
             rec = self._agent_rec(agent)
         if not rec:
             return False
-        perms = rec.get("permissions", {})
-        p = perms.get(namespace, perms.get("*", "none"))
+        perms = normalize_permissions(rec.get("permissions"))
+        # Slugified exactly like the store does it when it looks the record up. The name
+        # comes from the agent: compared as typed, "Work" missed the "none" on "work",
+        # fell through to "*" and then opened the very same record.
+        p = perms.get(slugify(namespace), perms.get("*", "none"))
         return (need == "r" and p in ("r", "rw")) or (need == "w" and p == "rw")

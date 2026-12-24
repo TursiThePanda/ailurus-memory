@@ -118,6 +118,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("reopen brings it back",
           fan_id in ids(server.memory_read("shared", "fan").get("upkeep", []), "pending"))
     upkeep.overrule(s, fan_id, "keep")
+    check("several items at once, unknown ones skipped",
+          upkeep.overrule(s, [fan_id, fan_id, "nope"], "keep") == 1)
     check("keep from the admin is permanent",
           upkeep.decisions(s)[fan_id]["outcome"] == "user_said_keep"
           and upkeep.decisions(s)[fan_id]["by"] == "owner")
@@ -153,6 +155,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
               and all(f["fix"] == "ask_user" for f in map(upkeep._decorate, found)))
     finally:
         semantic.overlaps = real
+    both = [upkeep._decorate({"check": "overlap", "severity": "stale", "namespace": "shared",
+                              "name": x, "other": f"shared/{y}", "detail": ""})
+            for x, y in (("one", "two"), ("two", "one"))]
+    check("an overlap has one id from either side", both[0]["id"] == both[1]["id"])
+    check("and names both records from either side (the write check needs them)",
+          all(x["records"] == ["shared/one", "shared/two"] for x in both))
 
     # --- off again: silence, but decisions are kept ---
     upkeep.set_enabled(s, False)

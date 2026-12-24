@@ -6,7 +6,71 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Added
+- **Namespaces can be renamed and deleted in the admin web** (Memory, Namespaces). A rename
+  moves the records with their history, attachments, permissions and read counters, and
+  corrects `[[namespace/name]]` links, reminders and the onboarding record. It never merges
+  two namespaces. Deleting asks for the name to be typed. The whole memory is saved to a
+  file first in both cases. `shared` cannot be renamed or deleted, and agents have no tool
+  for either.
+- **Deleted records can be looked at and restored in the admin web** (Memory, Deleted), one
+  or many at once. A restored record keeps its history and the agents it was limited to;
+  attachments do not come back.
+- Several pairs of similar records can be ticked and left as they are in one step.
+- Light, dark or system colours, chosen in the header. The choice and the language are now
+  remembered for a year instead of until the end of the session.
+
+### Changed
+- The admin web is arranged in five sections: Overview, Memory (records, namespaces, tags),
+  Agents (keys and permissions, AI instructions), Upkeep (problems found, reminders) and
+  Settings, which is grouped. The overview shows the state of the memory and recent changes.
+- A neutral grey palette, and only the main button of a form is filled.
+- Upkeep lists two similar records once instead of once from each side, and one decision
+  closes both. Decisions already made about similar records may have to be made again.
+- Upkeep asks about two similar records from a similarity of 0.80, up from 0.70, which on a
+  memory of 300 records meant hundreds of pairs about related but different things.
+  `memory_overlaps` still looks from 0.65.
+- Restoring an older version keeps the record's original author and creation date, and no
+  longer fails when the record was the last one with its tag.
+- Rotating an agent's key asks first, because the old key stops working at once.
+
+### Security
+- **A namespace permission could be missed because of how the name was written.** Records
+  are stored under a simplified name (`Claude - MAC` becomes `claude-mac`), but
+  permissions were compared as typed. An agent with `none` on `work` could still read, and
+  with a writable default also write, by asking for `Work`; a permission set on a name
+  with capitals, spaces or accents had no effect at all. Names are now compared in one
+  form everywhere, also for permissions already stored and for restored backups. **After
+  updating, permissions that were silently ignored start to apply, so check the matrix on
+  the overview page.** Where two spellings of one namespace had different permissions, the
+  stricter one is kept.
+- **Deleting a record restricted to some agents opened it to the others.** Its old versions
+  became readable through `memory_history`, its name and description through
+  `memory_audit`, and `memory_revert` brought it back without the restriction. The last
+  version now decides who may see a deleted record, and a restored one keeps its
+  restriction, also when somebody has used the name again in the meantime.
+- `memory_move` could overwrite a restricted record the agent cannot see, and moving a
+  record onto itself deleted it. A move onto any existing record is now refused; merge the
+  two with `memory_update` instead.
+- `memory_history` and `memory_revert` answered differently for a hidden record than for a
+  name never used, the trace of a removed reminder showed its name to agents it was hidden
+  from, and an agent could close an upkeep item about a record it cannot see.
+- `memory_similar`, `memory_overlaps` and the look-alikes reported by `memory_write` named
+  records from namespaces the agent has no access to, and `memory_tags` listed their tags.
+- **An agent on another computer could copy and overwrite files on the server** through
+  `memory_attach` and `memory_attachment_get`, wherever the server's account can reach.
+  From another machine, files can now only be attached from the `inbox` folder inside the
+  attachments folder, and `save_to` is refused. Nothing changes for agents that connect
+  from the same computer directly (`127.0.0.1`). An agent that comes through a proxy or
+  into a container counts as another computer, also when it runs on this one. **If a
+  reverse proxy runs on the same computer as the memory, list it under Settings, Network,
+  trusted proxies**, so that agents behind it are not taken for local ones.
+
 ### Fixed
+- Agents were told only "Error executing tool" when a call was refused, without the reason:
+  an unknown tag, no permission, a record that does not exist. They now get the message.
+- The permission matrix showed an agent's own namespace twice when the agent's name had a
+  capital letter or a space.
 - **The backup command in the Docker guide did not work.** It called `/app/backup.py`,
   which is not in the image; it is `python -m ai_memory.features.backup`. **If you have a
   timer or a cron job built on the old line, change it and check that a copy really
