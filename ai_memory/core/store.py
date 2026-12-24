@@ -52,6 +52,25 @@ def _safe(name: str) -> str:
     return c
 
 
+def normalize_permissions(perms: dict | None) -> dict:
+    """Permission keys in the form records are stored under.
+
+    A namespace is always slugified on its way into the store ("Claude - MAC" becomes
+    "claude-mac"), but until 1.9.2 a permission kept the name as it was typed. The two
+    never met: a "none" set on "Work" protected nothing. Applied on every READ of the
+    permissions, so it also covers stores and backups written before the fix.
+
+    "*" is the default, not a namespace, and stays as it is. When two spellings meet
+    in one name the stricter one wins: a refusal somebody set must not be lost.
+    """
+    out: dict = {}
+    for ns, perm in (perms or {}).items():
+        key = "*" if ns == "*" else slugify(ns)
+        perm = perm if perm in PERMS else "none"
+        out[key] = min(out.get(key, perm), perm, key=PERMS.index)
+    return out
+
+
 class SecureStore:
     def __init__(self, path: str, passphrase: str) -> None:
         self.path = str(Path(path).expanduser())
@@ -985,7 +1004,8 @@ class SecureStore:
             if self.db.execute("SELECT 1 FROM agents WHERE name=?", (name,)).fetchone():
                 raise ValueError(f"agent '{name}' already exists")
             key = KEY_PREFIX + secrets.token_hex(24)
-            perms = permissions or {name: "rw", "shared": "rw", "*": "r"}
+            perms = normalize_permissions(permissions
+                                          or {name: "rw", "shared": "rw", "*": "r"})
             nonce, ct = self.cipher.encrypt({"permissions": perms, "created": _now()})
             self.db.execute("INSERT INTO agents (name, key_idx, nonce, ct) VALUES (?,?,?,?)",
                             (name, self.cipher.blind_index("key:" + key), nonce, ct))
@@ -1022,7 +1042,8 @@ class SecureStore:
         out = []
         for name, nonce, ct in rows:
             rec = self.cipher.decrypt(nonce, ct)
-            out.append({"name": name, "permissions": rec.get("permissions", {}),
+            out.append({"name": name,
+                        "permissions": normalize_permissions(rec.get("permissions")),
                         "created": rec.get("created", "")})
         return out
 
@@ -1033,7 +1054,9 @@ class SecureStore:
             rec = self._agent_rec(name)
             if rec is None:
                 raise KeyError(name)
-            rec.setdefault("permissions", {})[namespace] = perm
+            perms = normalize_permissions(rec.get("permissions"))
+            perms["*" if namespace == "*" else _safe(namespace)] = perm
+            rec["permissions"] = perms
             nonce, ct = self.cipher.encrypt(rec)
             self.db.execute("UPDATE agents SET nonce=?, ct=? WHERE name=?", (nonce, ct, name))
             self.db.commit()
@@ -1045,6 +1068,9 @@ class SecureStore:
             rec = self._agent_rec(agent)
         if not rec:
             return False
-        perms = rec.get("permissions", {})
-        p = perms.get(namespace, perms.get("*", "none"))
+        perms = normalize_permissions(rec.get("permissions"))
+        # Slugified exactly like the store does it when it looks the record up. The name
+        # comes from the agent: compared as typed, "Work" missed the "none" on "work",
+        # fell through to "*" and then opened the very same record.
+        p = perms.get(slugify(namespace), perms.get("*", "none"))
         return (need == "r" and p in ("r", "rw")) or (need == "w" and p == "rw")

@@ -52,7 +52,7 @@ from ai_memory.features import upkeep
 from ai_memory.server import netconf
 from ai_memory.web.i18n import LANGS, get_lang, set_lang, t
 from ai_memory.core import paths
-from ai_memory.core.store import PERMS, SecureStore
+from ai_memory.core.store import PERMS, SecureStore, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -596,8 +596,10 @@ def _perm_matrix(request: Request, agents: list[dict], namespaces: list[str]) ->
     differ from the effective state are saved — inherited ones are not expanded into
     explicit entries until the user changes them.
     """
-    cols = ["*"] + [n for n in dict.fromkeys([*namespaces, "shared", *(a["name"] for a in agents)])
-                    if n != "*"]
+    # an agent's own namespace is its name as the store writes it, or the column would
+    # show up twice ("claude" with the records, "Claude" with none)
+    cols = ["*"] + list(dict.fromkeys(
+        [*namespaces, "shared", *(slugify(a["name"]) for a in agents)]))
     head = "".join(f"<th>{esc(c)}</th>" for c in cols)
     rows, pairs = "", []
     for a in agents:

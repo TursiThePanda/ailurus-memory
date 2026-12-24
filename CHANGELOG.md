@@ -6,7 +6,20 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Security
+- **A namespace permission could be missed because of how the name was written.** Records
+  are stored under a simplified name (`Claude - MAC` becomes `claude-mac`), but
+  permissions were compared as typed. An agent with `none` on `work` could still read, and
+  with a writable default also write, by asking for `Work`; a permission set on a name
+  with capitals, spaces or accents had no effect at all. Names are now compared in one
+  form everywhere, also for permissions already stored and for restored backups. **After
+  updating, permissions that were silently ignored start to apply, so check the matrix on
+  the overview page.** Where two spellings of one namespace had different permissions, the
+  stricter one is kept.
+
 ### Fixed
+- The permission matrix showed an agent's own namespace twice when the agent's name had a
+  capital letter or a space.
 - **The backup command in the Docker guide did not work.** It called `/app/backup.py`,
   which is not in the image; it is `python -m ai_memory.features.backup`. **If you have a
   timer or a cron job built on the old line, change it and check that a copy really
