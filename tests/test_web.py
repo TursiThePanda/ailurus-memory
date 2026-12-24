@@ -165,6 +165,38 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     s.remove_agent("o'brien")
     print("namespaces page OK")
 
+    # --- deleted records ---
+    s.write(content="</textarea><b>x", description="gone one", agent="claude", namespace="bin",
+            name="one", tags=["only-here"], _trusted=True, _share=["claude"])
+    s.write(content="two", description="gone two", agent="claude", namespace="bin", name="two")
+    s.write(content="moves", description="moves", agent="claude", namespace="bin", name="moved")
+    made = s.read("bin", "one")["created"]
+    from ai_memory.server import server as mcp_server
+    was, mcp_server.STORE = mcp_server.STORE, s
+    try:
+        mcp_server.memory_move("bin", "moved", "elsewhere")
+    finally:
+        mcp_server.STORE = was
+    for name in ("one", "two"):
+        s.delete("bin", name, agent="claude", _trusted=True)
+    page = c.get("/deleted?ns=bin").text
+    assert "gone one" in page and "gone two" in page and "moves" not in page
+    one = c.get("/deleted?ns=bin&name=one").text
+    assert "&lt;/textarea&gt;&lt;b&gt;x" in one and "Only for these agents" in one
+    assert "no such deleted record" in c.get("/deleted?ns=bin&name=zzz").text
+    c.post("/deleted/restore", data={"id": "bin/one"})
+    assert not s.list("bin"), "restored without a CSRF token"
+    s.write(content="newer", description="newer", agent="claude", namespace="bin", name="two")
+    r = c.post("/deleted/restore", data={"csrf": tok, "id": ["bin/one", "bin/two", "bin/zzz"]})
+    assert "Records restored: 1." in r.text and "exists again" in r.text, r.text
+    back = s.read("bin", "one")
+    assert (back["share"], back["author"], back["created"], back["tags"]) == (
+        ["claude"], "claude", made, ["only-here"]), back
+    assert s.read("bin", "two")["content"] == "newer", "a new record must not be replaced"
+    assert "gone one" not in c.get("/deleted?ns=bin").text
+    assert TestClient(webapp.app).get("/deleted", follow_redirects=False).status_code == 303
+    print("deleted records OK")
+
     # memory browser + detail
     assert "seed" in c.get("/memories").text
     r = c.get("/memory", params={"ns": "shared", "name": "seed"})

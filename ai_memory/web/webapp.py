@@ -395,7 +395,8 @@ def cards(body: str) -> str:
 NAV = (
     ("Overview", (("/", "Overview", ()),)),
     ("Memory", (("/memories", "All records", ("/memory",)),
-                ("/namespaces", "Namespaces", ("/namespace",)), ("/tags", "Tags", ()))),
+                ("/namespaces", "Namespaces", ("/namespace",)), ("/tags", "Tags", ()),
+                ("/deleted", "Deleted", ()))),
     ("Agents", (("/agents", "Agents and permissions", ()),
                 ("/instructions", "AI instructions", ()))),
     ("Upkeep", (("/upkeep", "Problems found", ()), ("/reminders", "Reminders", ()))),
@@ -775,8 +776,8 @@ def _namespace_response(request: Request, ns: str, error: str = "") -> HTMLRespo
     if empty:
         text = t("Nothing is stored here. Deleting removes the permissions set for this name.")
     else:
-        text = t("Deletes all {n} records with their attachments. Their history stays, so an "
-                 "agent can bring a record back, but without its files.").format(n=info["records"])
+        text = t("Deletes all {n} records with their attachments. You can bring the records back "
+                 "under Memory, Deleted, but not their files.").format(n=info["records"])
     delete = "" if info["history"] and not info["records"] else (
         f"<section class=card><h3>{esc(t('Delete'))}</h3><p class=muted>{esc(text)}</p>"
         f"<form method=post action='/namespaces/delete'>{hidden}"
@@ -786,9 +787,12 @@ def _namespace_response(request: Request, ns: str, error: str = "") -> HTMLRespo
     safety = t("Before either of these the whole memory is saved to a file on the server; "
                "Settings, Import a backup, puts it back.")
     count = t("{n} records").format(n=info["records"])
+    history = ""
     if info["history"] and not info["records"]:
         count += ". " + t("Only the history of deleted records is left here.")
-    body = (f"<h2>{esc(ns)}</h2>{err}<p>{esc(count)}</p><p>{_access(ns, STORE.list_agents())}</p>"
+        history = (f"<p><a href='/deleted?ns={quote_plus(ns)}'>"
+                   f"{esc(t('Deleted records of this namespace'))}</a></p>")
+    body = (f"<h2>{esc(ns)}</h2>{err}<p>{esc(count)}</p>{history}<p>{_access(ns, STORE.list_agents())}</p>"
             f"{warn}<p class=muted>{esc(safety)}</p>{rename}{delete}"
             f"<p><a href='/namespaces'>← {esc(t('back'))}</a></p>")
     return layout(ns, body)
@@ -832,6 +836,86 @@ async def delete_namespace(request: Request):
         ns=done["namespace"], n=done["records"], files=done["attachments"])
     request.session["ns_done"] = {"text": text, "snapshot": done["snapshot"]}
     return RedirectResponse("/namespaces", 303)
+
+
+# ---------- deleted records ----------
+async def deleted_page(request: Request):
+    """What was deleted and can be brought back. With ns and name: one record in full."""
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    ns, name = request.query_params.get("ns") or None, request.query_params.get("name")
+    items = await run_in_threadpool(STORE.deleted, ns)
+    if name is not None:
+        m = next((x for x in items if x["name"] == name), None)
+        if m is None:
+            return _err(t("There is no such deleted record."), "/deleted")
+        shared = ("" if m["share"] is None else
+                  f"<p class=muted>{esc(t('Only for these agents, also after it is restored:'))} "
+                  f"{esc(', '.join(m['share']) or t('nobody'))}</p>")
+        body = (f"<h2>{esc(ns)}/{esc(name)}</h2><p class=muted>{esc(t('deleted'))} "
+                f"{esc(local_time(m['deleted']))}, {esc(m['by'])}</p>"
+                f"<p>{esc(m['description'])}</p>"
+                f"<p class=muted>{esc(', '.join(m['tags']))}</p>{shared}"
+                f"<form method=post action='/deleted/restore'>{csrf_field(request)}"
+                f"<input type=hidden name=id value='{esc(ns)}/{esc(name)}'>"
+                f"<p><button>{esc(t('Restore'))}</button> &nbsp;"
+                f"<a href='/deleted'>{esc(t('back'))}</a></p></form>"
+                f"<textarea class=editor rows=24 readonly aria-label='{esc(t('content'))}'>"
+                f"\n{esc(m['content'])}</textarea>")
+        return layout(f"{ns}/{name}", body)
+    rows = "".join(
+        f"<tr><td>{_pick(m['namespace'] + '/' + m['name'], m['namespace'] + '/' + m['name'])}</td>"
+        f"<td class=name><a href='/deleted?{_qs(ns=m['namespace'], name=m['name'])}'>"
+        f"{esc(m['namespace'])}/{esc(m['name'])}</a><br>"
+        f"<span class=muted>{esc(m['description'][:160])}</span></td>"
+        f"<td>{esc(local_time(m['deleted']))}</td><td>{esc(m['by'])}</td></tr>" for m in items)
+    flash = request.session.pop("restored", None) or {}
+    done = f"<p class=ok>{esc(flash['ok'])}</p>" if flash.get("ok") else ""
+    done += "".join(f"<p class=danger>{esc(e)}</p>" for e in flash.get("failed", []))
+    only = (f"<p>{esc(t('Namespace'))}: <strong>{esc(ns)}</strong> · "
+            f"<a href='/deleted'>{esc(t('show all'))}</a></p>" if ns else "")
+    table = (f"<form method=post action='/deleted/restore'>{csrf_field(request)}"
+             f"<div class=tablewrap><table><thead><tr><th>{_pick_all()}</th>"
+             f"<th>{esc(t('record'))}</th><th>{esc(t('deleted'))}</th><th>{esc(t('who'))}</th>"
+             f"</tr></thead><tbody>{rows}</tbody></table></div>"
+             f"<p><button>{esc(t('Restore the ticked ones'))}</button></p></form>{PICK_JS}"
+             if items else f"<p class=muted>{esc(t('Nothing deleted.'))}</p>")
+    hint = t("A restored record comes back as it was before it was deleted, with its history "
+             "and with the agents it was limited to. Attachments do not come back.")
+    return layout(t("Deleted"), f"<h2>{esc(t('Deleted records'))}</h2>{done}"
+                                f"<p class=muted>{esc(hint)}</p>{only}{table}")
+
+
+def _restore_records(ids: list[str]) -> tuple[int, list[str]]:
+    from ai_memory.server import server
+    n, failed = 0, []
+    for rid in ids:
+        ns, _, name = rid.partition("/")
+        try:
+            STORE.restore_deleted(ns, name)
+        except Exception as e:
+            failed.append(f"{rid}: {e}")
+            continue
+        n += 1
+        m = STORE.read(ns, name)
+        server._reindex(ns, name, m["description"], m["content"])  # deleting dropped it
+    return n, failed
+
+
+async def restore_deleted(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    form = await request.form()
+    if not await check_csrf(request, form):
+        return _err(t("CSRF token mismatch."), "/deleted")
+    n, failed = await run_in_threadpool(
+        _restore_records, [str(x) for x in form.getlist("id")])
+    if n:
+        _audit(f"{n} deleted records restored", _client(request))
+    # the session is a cookie, so only a few of the errors fit
+    request.session["restored"] = {
+        "ok": t("Records restored: {n}.").format(n=n) if n else "", "failed": failed[:5]}
+    return RedirectResponse("/deleted", 303)
 
 
 SEP = "|"  # separator inside checkbox values (does not occur in agent or namespace names)
@@ -1632,6 +1716,25 @@ def _record_links(records: list[str]) -> str:
     return " ↔ ".join(out)
 
 
+def _pick(value: str, label: str) -> str:
+    return (f"<input type=checkbox name=id value='{esc(value)}'"
+            f" aria-label='{esc(label)}'>")
+
+
+def _pick_all() -> str:
+    return f"<input type=checkbox class=pickall aria-label='{esc(t('Tick all'))}'>"
+
+
+PICK_JS = """<script>
+document.addEventListener('change', function (e) {
+  if (!e.target.classList.contains('pickall')) return;
+  e.target.closest('table').querySelectorAll('input[name=id]').forEach(function (b) {
+    b.checked = e.target.checked;
+  });
+});
+</script>"""
+
+
 def _overrule_form(request: Request, fid: str, action: str, label: str) -> str:
     return (f"<form method=post action='/upkeep/overrule' class=inline>{csrf_field(request)}"
             f"<input type=hidden name=id value='{esc(fid)}'>"
@@ -1651,9 +1754,10 @@ async def upkeep_page(request: Request):
     for f in sorted(found, key=lambda f: (("safe", "ask_user", "note").index(f["fix"]),
                                           -f.get("score", 0), f["records"])):
         if f["check"] == "overlap":
-            similar.append(f"<tr><td>{_record_links(f['records'])}</td>"
+            similar.append(f"<tr><td>{_pick(f['id'], ' ↔ '.join(f['records']))}</td>"
+                           f"<td>{_record_links(f['records'])}</td>"
                            f"<td>{f['score']:.2f}</td>"
-                           f"<td>{_overrule_form(request, f['id'], 'keep', 'Leave it')}</td></tr>")
+                           "</tr>")
             continue
         rows.append(f"<tr><td>{_record_links(f['records'])}</td>"
                     f"<td>{esc(f['check'])}</td><td>{esc(f['detail'])}</td>"
@@ -1662,12 +1766,17 @@ async def upkeep_page(request: Request):
     open_tbl = (f"<table><thead><tr><th>{esc(t('record'))}</th><th>{esc(t('check'))}</th>"
                 f"<th>{esc(t('what is wrong'))}</th><th>{esc(t('who acts'))}</th><th></th>"
                 f"</tr></thead><tbody>{''.join(rows)}</tbody></table>" if rows
-                else f"<p class=ok>{esc(t('Nothing open.'))}</p>")
+                else "" if similar else f"<p class=ok>{esc(t('Nothing open.'))}</p>")
     if similar:
         summary = t("Similar records that may be one subject ({n})").format(n=len(similar))
-        open_tbl += (f"<details><summary>{esc(summary)}</summary><table><thead><tr>"
-                     f"<th>{esc(t('record'))}</th><th>{esc(t('similarity'))}</th><th></th>"
-                     f"</tr></thead><tbody>{''.join(similar)}</tbody></table></details>")
+        open_tbl += (f"<details><summary>{esc(summary)}</summary>"
+                     f"<form method=post action='/upkeep/overrule'>{csrf_field(request)}"
+                     f"<input type=hidden name=action value=keep><table><thead><tr>"
+                     f"<th>{_pick_all()}</th>"
+                     f"<th>{esc(t('record'))}</th><th>{esc(t('similarity'))}</th>"
+                     f"</tr></thead><tbody>{''.join(similar)}</tbody></table>"
+                     f"<p><button>{esc(t('Leave the ticked ones'))}</button></p></form>"
+                     f"</details>{PICK_JS}")
     decided = sorted(upkeep.decisions(STORE).items(), key=lambda kv: kv[1].get("at", ""),
                      reverse=True)
     drows = []
@@ -1703,7 +1812,8 @@ async def upkeep_overrule(request: Request):
         return _err(t("CSRF token mismatch."), "/upkeep")
     action = form.get("action", "")
     if action in ("reopen", "keep"):
-        await run_in_threadpool(upkeep.overrule, STORE, str(form.get("id", "")), action)
+        await run_in_threadpool(upkeep.overrule, STORE,
+                                [str(x) for x in form.getlist("id")], action)
     return RedirectResponse("/upkeep", 303)
 
 
@@ -2638,6 +2748,8 @@ routes = [
     Route("/namespace", namespace_page),
     Route("/namespaces/rename", rename_namespace, methods=["POST"]),
     Route("/namespaces/delete", delete_namespace, methods=["POST"]),
+    Route("/deleted", deleted_page),
+    Route("/deleted/restore", restore_deleted, methods=["POST"]),
     Route("/agents/create", create_agent, methods=["POST"]),
     Route("/agents/rotate", rotate_agent, methods=["POST"]),
     Route("/agents/delete", delete_agent, methods=["POST"]),

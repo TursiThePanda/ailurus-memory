@@ -39,9 +39,10 @@ OUTCOMES = ("fixed", "not_a_problem", "user_said_keep")
 
 # Overlap pairs worth an `ask_user`. Higher than memory_overlaps' 0.65 on purpose: that
 # tool is a magnifying glass the user points; this one speaks up unasked, so it should
-# only do so when a pair is close. Related-but-distinct pairs on the real store scored
-# up to ~0.79, so some questions will still be "no, two subjects" -- answered once.
-OVERLAP_THRESHOLD = 0.7
+# only do so when a pair is close. It was 0.70 until a store of 314 records, where that
+# meant some 340 pairs, nearly all related but distinct; 0.80 left 32. A duplicate below
+# it is not reported here, only by memory_overlaps.
+OVERLAP_THRESHOLD = 0.8
 
 # How many items ride along on one response. A record with ten problems would otherwise
 # turn every read of it into a to-do list.
@@ -347,22 +348,31 @@ def _prune(updated: dict, decided: dict, keep: int = 2000) -> dict:
     return live
 
 
-def overrule(store, fid: str, action: str, by: str = "owner") -> None:
-    """The owner's override from the admin web: `reopen` forgets a decision,
-    `keep` turns it (or an open item) into a permanent user_said_keep."""
+def overrule(store, fids: str | list[str], action: str, by: str = "owner") -> int:
+    """The owner's override from the admin web, for one item or several: `reopen` forgets
+    a decision, `keep` turns it (or an open item) into a permanent user_said_keep.
+    Returns how many items it applied to."""
+    fids = [fids] if isinstance(fids, str) else list(dict.fromkeys(fids))
     decided = decisions(store)
+    n = 0
     if action == "reopen":
-        decided.pop(fid, None)
+        n = sum(decided.pop(fid, None) is not None for fid in fids)
     elif action == "keep":
-        f = next((x for x in all_findings(store) if x["id"] == fid), None)
-        base = decided.get(fid) or ({"check": f["check"], "records": f["records"],
-                                     "detail": f["detail"][:300]} if f else None)
-        if base is None:
-            return
-        decided[fid] = {**base, "outcome": "user_said_keep", "by": by, "at": _now(),
-                        "stamps": _stamps(_updated(store), base["records"])}
-    store.set_settings(DECISIONS_KEY, decided)
-    invalidate()
+        found = {f["id"]: f for f in all_findings(store)}
+        updated, now = _updated(store), _now()
+        for fid in fids:
+            f = found.get(fid)
+            base = decided.get(fid) or ({"check": f["check"], "records": f["records"],
+                                         "detail": f["detail"][:300]} if f else None)
+            if base is None:
+                continue
+            decided[fid] = {**base, "outcome": "user_said_keep", "by": by, "at": now,
+                            "stamps": _stamps(updated, base["records"])}
+            n += 1
+    if n:
+        store.set_settings(DECISIONS_KEY, decided)
+        invalidate()
+    return n
 
 
 def summary(store, days: int = 7) -> dict:

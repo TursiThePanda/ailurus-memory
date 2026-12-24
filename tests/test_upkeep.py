@@ -118,6 +118,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("reopen brings it back",
           fan_id in ids(server.memory_read("shared", "fan").get("upkeep", []), "pending"))
     upkeep.overrule(s, fan_id, "keep")
+    check("several items at once, unknown ones skipped",
+          upkeep.overrule(s, [fan_id, fan_id, "nope"], "keep") == 1)
     check("keep from the admin is permanent",
           upkeep.decisions(s)[fan_id]["outcome"] == "user_said_keep"
           and upkeep.decisions(s)[fan_id]["by"] == "owner")

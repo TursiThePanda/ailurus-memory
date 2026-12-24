@@ -213,7 +213,7 @@ claude mcp add ai-memory --transport http http://localhost:8080/mcp \
 ```
 
 ## Admin web
-Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log in with the master passphrase; `ai-memory start` brings it up). Sessions last 8 hours at most and expire after 30 minutes idle; after 5 wrong passphrases the login is throttled. There: agent and key management, the permission matrix, and a **memory browser** (the content is decrypted only here, in the browser, never on disk). It filters by namespace, type and tag, searches full text, and every row expands to show the record's parameters. Opening a record gives an editor for its description, type, tags, content and per-record permissions, with the full history underneath. Tags can be renamed or deleted from the UI. So can whole namespaces, except `shared`: a rename takes the history, attachments and permissions along and corrects links inside the memory, and the memory is saved to a file before either change. Sign-in with your master passphrase, a session cookie, CSRF protection, dark mode, English with a switch to Czech.
+Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log in with the master passphrase; `ai-memory start` brings it up). Sessions last 8 hours at most and expire after 30 minutes idle; after 5 wrong passphrases the login is throttled. There: agent and key management, the permission matrix, and a **memory browser** (the content is decrypted only here, in the browser, never on disk). It filters by namespace, type and tag, searches full text, and every row expands to show the record's parameters. Opening a record gives an editor for its description, type, tags, content and per-record permissions, with the full history underneath. **Deleted** lists the deleted records, shows what was in them and restores one or many at once, without their attachments. Tags can be renamed or deleted from the UI. So can whole namespaces, except `shared`: a rename takes the history, attachments and permissions along and corrects links inside the memory, and the memory is saved to a file before either change. Sign-in with your master passphrase, a session cookie, CSRF protection, dark mode, English with a switch to Czech.
 
 ### AI instructions (since 1.3.0)
 The **AI instructions** page holds the text every agent receives when it connects (the `instructions` field of the MCP `initialize` response), before the index of record names. It starts as the built-in default, which follows new releases; once you save your own text it is kept as written, and the page shows the current default next to it so you can copy improvements over by hand. **Restore the default** goes back.
@@ -368,7 +368,8 @@ nobody asks twice. An agent can only decide about records it may write.
 
 You do not have to do anything. The overview shows one line ("Upkeep: 4 open, 2 fixed by
 agents in the last 7 days"); it leads to a page listing what is open and what was
-decided, where you can **Reopen** a decision or **Leave** an item for good.
+decided, where you can **Reopen** a decision or **Leave** an item for good. Pairs of
+similar records can be ticked and left all at once.
 
 Nothing here edits a record by itself: the agent does, in a conversation you are part
 of. A memory read aloud by a voice assistant is a good one to leave this off for.

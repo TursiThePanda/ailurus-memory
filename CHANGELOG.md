@@ -13,6 +13,10 @@ private repository; their entries are summaries of its history.
   two namespaces. Deleting asks for the name to be typed. The whole memory is saved to a
   file first in both cases. `shared` cannot be renamed or deleted, and agents have no tool
   for either.
+- **Deleted records can be looked at and restored in the admin web** (Memory, Deleted), one
+  or many at once. A restored record keeps its history and the agents it was limited to;
+  attachments do not come back.
+- Several pairs of similar records can be ticked and left as they are in one step.
 - Light, dark or system colours, chosen in the header. The choice and the language are now
   remembered for a year instead of until the end of the session.
 
@@ -23,6 +27,11 @@ private repository; their entries are summaries of its history.
 - A neutral grey palette, and only the main button of a form is filled.
 - Upkeep lists two similar records once instead of once from each side, and one decision
   closes both. Decisions already made about similar records may have to be made again.
+- Upkeep asks about two similar records from a similarity of 0.80, up from 0.70, which on a
+  memory of 300 records meant hundreds of pairs about related but different things.
+  `memory_overlaps` still looks from 0.65.
+- Restoring an older version keeps the record's original author and creation date, and no
+  longer fails when the record was the last one with its tag.
 - Rotating an agent's key asks first, because the old key stops working at once.
 
 ### Security

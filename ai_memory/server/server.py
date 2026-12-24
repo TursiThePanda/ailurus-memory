@@ -30,7 +30,7 @@ from ai_memory.features import timeline
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.core import paths
-from ai_memory.core.store import SecureStore, slugify
+from ai_memory.core.store import MOVED, SecureStore, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -719,7 +719,8 @@ def memory_move(namespace: str, name: str, to_namespace: str,
     # BEFORE the delete: deleting a record drops its attachments, so a move that did
     # this in the other order would silently lose them
     moved_files = STORE.move_attachments(namespace, name, to_namespace, target)
-    STORE.delete(namespace, name, agent=_agent())
+    STORE.delete(namespace, name, agent=_agent(),
+                 note=f"{MOVED}{out['namespace']}/{out['name']}")
     if moved_files:
         out = {**out, "attachments_moved": moved_files}
     return {"moved": f"{namespace}/{name} -> {to_namespace}/{target}", **out}
