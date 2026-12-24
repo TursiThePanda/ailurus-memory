@@ -20,7 +20,11 @@ private repository; their entries are summaries of its history.
   became readable through `memory_history`, its name and description through
   `memory_audit`, and `memory_revert` brought it back without the restriction. The last
   version now decides who may see a deleted record, and a restored one keeps its
-  restriction.
+  restriction, also when somebody has used the name again in the meantime.
+- `memory_move` could overwrite a restricted record the agent cannot see, and moving a
+  record onto itself deleted it. Both are refused.
+- `memory_similar`, `memory_overlaps` and the look-alikes reported by `memory_write` named
+  records from namespaces the agent has no access to.
 
 ### Fixed
 - The permission matrix showed an agent's own namespace twice when the agent's name had a

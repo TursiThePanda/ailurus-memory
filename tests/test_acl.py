@@ -73,6 +73,33 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             assert denied(server.memory_write, "x", "d", namespace=ns, name="rec"), ns
             assert server.memory_list(ns) == [], ns
             assert server.memory_search("secret", namespaces=[ns]) == [], ns
+
+        # a record the agent may not see is not a target to write over
+        s.write(content="keep", description="k", agent="user", namespace="shared",
+                name="locked", _share=["someone"], _trusted=True)
+        s.set_permission("Bot - X", "shared", "rw")
+        s.write(content="junk", description="j", agent="Bot - X", namespace="notes", name="j")
+        for args, exc in ((("notes", "j", "shared", "locked"), FileNotFoundError),
+                          (("notes", "j", "Notes"), ValueError)):
+            try:
+                server.memory_move(*args)
+                raise SystemExit(f"move allowed: {args}")
+            except exc:
+                pass
+        assert s.read("shared", "locked")["content"] == "keep" and s.read("notes", "j")
+
+        # look-alikes stay within what the agent may read
+        from ai_memory.features import embed
+        import numpy as np
+        real, embed.is_ready = embed.is_ready, lambda: True
+        try:
+            for ns, name in (("notes", "j"), ("work", "rec")):
+                s.set_vector(ns, name, np.array([1.0, 0.0], dtype="float32"), "fp",
+                             model=embed.MODEL_ID)
+            for out in (server.memory_similar("notes", "j"), server.memory_overlaps()):
+                assert "work" not in str(out) and not out.get("error"), out
+        finally:
+            embed.is_ready = real
     finally:
         server.current_agent.reset(token)
         server.MODE_HTTP = False

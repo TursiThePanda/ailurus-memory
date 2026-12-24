@@ -349,7 +349,8 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
         STORE.set_vector(namespace, name, vector, semantic.fingerprint(record),
                          model=embed_mod.MODEL_ID)
         return semantic.similar_to(STORE, namespace, name, limit=3,
-                                   threshold=WRITE_SIMILAR_THRESHOLD, agent=_viewer())
+                                   threshold=WRITE_SIMILAR_THRESHOLD, agent=_viewer(),
+                                   readable=_can_read)
     except Exception:
         return []
 
@@ -669,6 +670,12 @@ def memory_move(namespace: str, name: str, to_namespace: str,
     _enforce(to_namespace, "w")
     src = STORE.read(namespace, name, agent=_viewer())
     target = to_name or name
+    # The write below is _trusted, so it does not check who may see what is there now
+    there = STORE.peek(to_namespace, target)
+    if there and there["namespace"] == src["namespace"] and there["name"] == src["name"]:
+        raise ValueError("the record is already there")
+    if there and STORE.peek(to_namespace, target, agent=_viewer()) is None:
+        raise FileNotFoundError(f"memory does not exist: {to_namespace}/{target}")
     # _trusted: a move carries existing tags over, there is nothing new to approve.
     # _author/_created: a move must not rewrite who wrote the record or when.
     out = STORE.write(content=src["content"], description=src["description"],
@@ -797,7 +804,8 @@ def memory_similar(namespace: str, name: str, limit: int = 5,
     from ai_memory.features import semantic
     return _semantic_or_hint(
         lambda: {"similar": semantic.similar_to(
-            STORE, namespace, name, limit=limit, threshold=threshold, agent=_viewer())})
+            STORE, namespace, name, limit=limit, threshold=threshold, agent=_viewer(),
+            readable=_can_read)})
 
 
 @mcp.tool()
@@ -827,7 +835,7 @@ def memory_overlaps(threshold: float = 0.65, limit: int = 20) -> dict:
     from ai_memory.features import semantic
     pairs = _semantic_or_hint(
         lambda: semantic.overlaps(STORE, threshold=threshold, limit=limit,
-                                  agent=_viewer()))
+                                  agent=_viewer(), readable=_can_read))
     return pairs if isinstance(pairs, dict) else {"pairs": pairs}
 
 

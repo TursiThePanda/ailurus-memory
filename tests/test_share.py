@@ -159,5 +159,28 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("the user sees all of it",
           "hush" in {h["content"] for h in s.history("shared", "gone")})
 
+    # ... also when another agent used the name, and deleted its own record again
+    s.delete("shared", "gone", agent="lmstudio-local")
+    s.attach("shared", "open", data=b"x", filename="open.txt", agent="claude")
+    s.revert("shared", "gone", 0, agent="claude")
+    check("a version from an earlier life comes back with that life's restriction",
+          s.read("shared", "gone")["share"] == ["claude"])
+    s.attach("shared", "gone", data=b"x", filename="payroll.xlsx", agent="claude")
+    s.delete("shared", "gone", agent="claude")
+    s.write(content="mine", description="new", agent="lmstudio-local",
+            namespace="shared", name="gone")
+    rows = [r for r in s.audit(viewer="lmstudio-local", limit=500) if r["name"] == "gone"]
+    check("audit shows only the lives the agent may see",
+          {r["agent"] for r in rows} == {"lmstudio-local"} and len(rows) == 3)
+
+    def raises_value(call):
+        try:
+            call()
+        except ValueError:
+            return True
+        return False
+    check("a restricted version is not poured into an open record",
+          raises_value(lambda: s.revert("shared", "gone", 0, agent="claude")))
+
 print("\n" + ("SHARE OK " if ok else "SHARE FAILED"))
 sys.exit(0 if ok else 1)

@@ -247,18 +247,35 @@ class SecureStore:
             return True
         return agent in share
 
-    def _last_version(self, namespace: str, idx: str) -> dict | None:
-        """The newest full version in a record's history (caller holds the lock).
+    def _lives(self, namespace: str, idx: str) -> list[dict]:
+        """A record's history split into lives (caller holds the lock), oldest first.
 
-        For a DELETED record it is the only place that still says who might see it."""
-        for nonce, ct in self.db.execute(
-                "SELECT nonce, ct FROM history WHERE namespace=? AND name_idx=?"
-                " AND action IN ('write','update','revert') ORDER BY id DESC",
-                (_safe(namespace), idx)):
+        A name can be used again after a delete, by anybody who may write here. Those
+        are different records, so each life is judged by its own state: `gov` is the
+        payload that says who may see it, which is the live record for the present life
+        and the last full version for one that was deleted. `rows` are
+        (id, ts, action, agent, payload)."""
+        lives: list[dict] = [{"rows": [], "gov": None, "live": False}]
+        for hid, ts, action, by, nonce, ct in self.db.execute(
+                "SELECT id, ts, action, agent, nonce, ct FROM history"
+                " WHERE namespace=? AND name_idx=? ORDER BY id", (_safe(namespace), idx)):
             p = self.cipher.decrypt(nonce, ct)
+            lives[-1]["rows"].append((hid, ts, action, by, p))
             if p.get("content") is not None:
-                return p
-        return None
+                lives[-1]["gov"] = p
+            if action in ("delete", "purge"):
+                lives.append({"rows": [], "gov": None, "live": False})
+        row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=? AND name_idx=?",
+                              (_safe(namespace), idx)).fetchone()
+        if row:
+            lives[-1].update(gov=self.cipher.decrypt(*row), live=True)
+        elif not lives[-1]["rows"]:
+            lives.pop()
+        return lives
+
+    def _visible_lives(self, namespace: str, idx: str, agent: str | None) -> list[dict]:
+        return [life for life in self._lives(namespace, idx)
+                if life["gov"] is None or self.can_record(agent, life["gov"])]
 
     def _get_payload(self, namespace: str, name: str):
         idx = self._idx(namespace, name)
@@ -787,35 +804,16 @@ class SecureStore:
 
     # ---------- history ----------
     def history(self, namespace: str, name: str, *, agent: str | None = None) -> list[dict]:
-        idx = self._idx(namespace, name)
         with self._lock:
-            # the current record governs: history holds older payloads, and an agent
-            # that may not see the record now must not reach its past versions either
-            # -- and deleting a restricted record must not be what opens it
-            current = (self._get_payload(namespace, name)
-                       or self._last_version(namespace, idx))
-            if current is not None and not self.can_record(agent, current):
+            # an agent that may not see the record now must not reach its past versions
+            # either, and deleting a restricted record must not be what opens it
+            idx = self._idx(namespace, name)
+            lives = self._lives(namespace, idx)
+            if lives and lives[-1]["gov"] and not self.can_record(agent, lives[-1]["gov"]):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            rows = self.db.execute(
-                "SELECT ts, action, agent, nonce, ct FROM history"
-                " WHERE namespace=? AND name_idx=? ORDER BY id",
-                (_safe(namespace), idx)).fetchall()
-        # A name can be used again after a delete. Each earlier life is judged by its own
-        # last version, or writing a new record over the name would open the old one.
-        lives: list[list] = [[]]
-        for ts, action, by, nonce, ct in rows:
-            lives[-1].append((ts, action, by, self.cipher.decrypt(nonce, ct)))
-            if action in ("delete", "purge"):
-                lives.append([])
-        if not lives[-1]:
-            lives.pop()
-        for life in lives[:-1]:
-            last = next((p for _, _, _, p in reversed(life)
-                         if p.get("content") is not None), None)
-            if last is not None and not self.can_record(agent, last):
-                life.clear()
+            seen = self._visible_lives(namespace, idx, agent)
         out = []
-        for ts, action, by, p in (row for life in lives for row in life):
+        for _, ts, action, by, p in (row for life in seen for row in life["rows"]):
             out.append({"ts": ts, "action": action, "agent": by,
                         "description": p.get("description", ""), "type": p.get("type", "note"),
                         "tags": p.get("tags", []), "content": p.get("content"),
@@ -863,27 +861,20 @@ class SecureStore:
         params.append(max(1, min(limit, 500)))
         with self._lock:
             rows = self.db.execute(sql, params).fetchall()
-            hidden = set()
+            allowed = None
             if viewer is not None:
                 # a restricted record must not show up here, whether it still exists or
-                # was deleted; for a deleted one its last version says who could see it
-                live = set()
-                for ns_, idx_, nonce_, ct_ in self.db.execute(
-                        "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall():
-                    live.add((ns_, idx_))
-                    if not self.can_record(viewer, self.cipher.decrypt(nonce_, ct_)):
-                        hidden.add((ns_, idx_))
-                for ns_, idx_ in {(row[1], row[7]) for row in rows} - live:
-                    p_ = self._last_version(ns_, idx_)
-                    if p_ is not None and not self.can_record(viewer, p_):
-                        hidden.add((ns_, idx_))
+                # was deleted: rows without content (a delete, an attachment) name it too
+                allowed = {row[0] for ns_, idx_ in {(x[1], x[7]) for x in rows}
+                           for life in self._visible_lives(ns_, idx_, viewer)
+                           for row in life["rows"]}
         out = []
         for ts, ns, action, ag, nonce, ct, hid, idx in rows:
             try:
                 p = self.cipher.decrypt(nonce, ct)
             except Exception:
                 continue
-            if (ns, idx) in hidden or not self.can_record(viewer, p):
+            if allowed is not None and hid not in allowed:
                 continue
             row = {"ts": ts, "action": action, "agent": ag, "namespace": ns,
                    "name": p.get("name", "?"), "description": p.get("description", "")}
@@ -977,22 +968,29 @@ class SecureStore:
             return {"purged": f"{ns}/{_safe(name)}", "existed": cur.rowcount > 0}
 
     def revert(self, namespace: str, name: str, version: int, *, agent: str) -> dict:
-        versions = [h for h in self.history(namespace, name, agent=agent)
-                    if h.get("content") is not None]
+        with self._lock:
+            lives = self._lives(namespace, self._idx(namespace, name))
+            if lives and lives[-1]["gov"] and not self.can_record(agent, lives[-1]["gov"]):
+                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+            versions = [(life, p) for life in lives
+                        if life["gov"] is None or self.can_record(agent, life["gov"])
+                        for _, _, _, _, p in life["rows"] if p.get("content") is not None]
         if not versions:
             raise FileNotFoundError(f"no version with content: {namespace}/{name}")
         try:
-            t = versions[version]
+            life, t = versions[version]
         except IndexError:
             raise IndexError(f"version {version} does not exist (there are {len(versions)})")
-        with self._lock:
-            last = self._last_version(namespace, self._idx(namespace, name)) or {}
-        # `_share` counts only when the record was deleted (write() keeps a live one's):
-        # bringing a record back must not lift the restriction the user put on it
+        # Bringing a record back must not lift the restriction the user put on it, and
+        # write() keeps the restriction of whatever lives under the name now.
+        share = (life["gov"] or {}).get("share")
+        if lives[-1]["live"] and life is not lives[-1] and share is not None:
+            raise ValueError("this version belongs to an earlier, restricted record of the "
+                             "same name; move or delete the present one first")
         return self.write(content=t["content"], description=t.get("description", ""),
                           agent=agent, namespace=namespace, name=name,
                           type=t.get("type", "note"), tags=t.get("tags"), _action="revert",
-                          _share=last.get("share"), reminder=t.get("reminder"))
+                          _share=share, reminder=t.get("reminder"))
 
     # ---------- auth (agents / keys / permissions) ----------
     def _agent_rec(self, name: str):

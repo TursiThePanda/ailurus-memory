@@ -88,10 +88,17 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def _readable(vectors: dict, readable) -> dict:
+    return vectors if readable is None else {k: v for k, v in vectors.items()
+                                             if readable(k[0])}
+
+
 def similar_to(store, namespace: str, name: str, *, limit: int = 5,
-               threshold: float = 0.4, agent: str | None = None) -> list[dict]:
-    """Records resembling one specific record, most alike first."""
-    vectors = usable(store.vectors(agent=agent))
+               threshold: float = 0.4, agent: str | None = None,
+               readable=None) -> list[dict]:
+    """Records resembling one specific record, most alike first. `readable(namespace)`
+    is the caller's ACL, applied before the limit."""
+    vectors = _readable(usable(store.vectors(agent=agent)), readable)
     target = vectors.get((namespace, name))
     if target is None:
         raise LookupError(
@@ -106,7 +113,7 @@ def similar_to(store, namespace: str, name: str, *, limit: int = 5,
 
 
 def overlaps(store, *, threshold: float = 0.65, limit: int = 20,
-             agent: str | None = None) -> list[dict]:
+             agent: str | None = None, readable=None) -> list[dict]:
     """Pairs of records that look like they cover the same ground.
 
     The default was 0.75 until the first run over a real store, where the one genuine
@@ -115,7 +122,7 @@ def overlaps(store, *, threshold: float = 0.65, limit: int = 20,
     actual redundancy are not the same thing, so no threshold separates them: this is
     a magnifying glass, not a verdict, which is also why it reports and never merges.
     """
-    vectors = usable(store.vectors(agent=agent))
+    vectors = _readable(usable(store.vectors(agent=agent)), readable)
     keys = sorted(vectors)
     pairs = []
     for i, a in enumerate(keys):
