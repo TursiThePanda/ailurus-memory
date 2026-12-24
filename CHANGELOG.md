@@ -24,7 +24,12 @@ private repository; their entries are summaries of its history.
 - `memory_move` could overwrite a restricted record the agent cannot see, and moving a
   record onto itself deleted it. Both are refused.
 - `memory_similar`, `memory_overlaps` and the look-alikes reported by `memory_write` named
-  records from namespaces the agent has no access to.
+  records from namespaces the agent has no access to, and `memory_tags` listed their tags.
+- **An agent on another computer could copy and overwrite files on the server** through
+  `memory_attach` and `memory_attachment_get`, wherever the server's account can reach.
+  From another machine, files can now only be attached from the `inbox` folder inside the
+  attachments folder, and `save_to` is refused. Nothing changes for agents running on the
+  same computer as the memory.
 
 ### Fixed
 - The permission matrix showed an agent's own namespace twice when the agent's name had a

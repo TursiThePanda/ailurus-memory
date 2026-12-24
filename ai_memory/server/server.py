@@ -40,6 +40,8 @@ STDIO_AGENT = os.environ.get("AI_MEMORY_AGENT", "local-admin")  # identity for s
 
 STORE: SecureStore | None = None
 current_agent: ContextVar[str | None] = ContextVar("current_agent", default=None)
+# Whether the request comes from this very machine (BearerAuthMiddleware). Closed by default.
+from_this_machine: ContextVar[bool] = ContextVar("from_this_machine", default=False)
 
 # The default text lives in features/instructions.py; the owner can override it, and add
 # a per-agent addendum, on the admin web's "AI instructions" page (since 1.3.0).
@@ -413,7 +415,8 @@ def memory_write(content: str, description: str, namespace: str | None = None,
         reminder = _reminder_fields(None if asked else existing, type, ns, due, about, None)
     out = STORE.write(content=content, description=description, agent=_agent(),
                       namespace=namespace, name=name, type=type, tags=tags,
-                      new_tags=new_tags, note=note, reminder=reminder)
+                      new_tags=new_tags, note=note, reminder=reminder,
+                      _viewer=_viewer())
     hits = _reindex(out["namespace"], out["name"], description, content)
     if reminder is not None:
         hits = []  # a reminder resembles the record it is about; that is not a duplicate
@@ -462,7 +465,8 @@ def memory_update(namespace: str, name: str, content: str | None = None,
                                     due, about, done)
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
                        content=content, description=description, type=type,
-                       tags=tags, new_tags=new_tags, note=note, reminder=reminder)
+                       tags=tags, new_tags=new_tags, note=note, reminder=reminder,
+                      _viewer=_viewer())
     # Re-embed, but say nothing about look-alikes: updating an existing record is the
     # behaviour the duplicate warning is trying to encourage, and warning here would
     # nag about the very thing we asked for.
@@ -555,21 +559,47 @@ MAX_ATTACHMENT_MB = float(os.environ.get("AI_MEMORY_MAX_ATTACHMENT_MB", "25"))
 ATTACHMENT_OUT = str(paths.attachments_dir())
 
 
+def _elsewhere() -> bool:
+    """The agent runs on another computer, so a path it names is a path on OURS.
+
+    An agent on this machine can open its files anyway, and attaching them by path is
+    how it is meant to work. One across the network cannot, and must not get to copy or
+    overwrite whatever this server's account can reach."""
+    return MODE_HTTP and not from_this_machine.get()
+
+
+def _inbox() -> str:
+    return os.path.join(ATTACHMENT_OUT, "inbox")
+
+
+def _source_path(file_path: str) -> str:
+    if not _elsewhere():
+        return os.path.expanduser(file_path)
+    inbox = os.path.realpath(_inbox())
+    path = os.path.realpath(os.path.join(inbox, file_path))  # links are followed first
+    if os.path.commonpath([inbox, path]) != inbox:
+        raise ValueError(
+            "this path is on the memory's server, not on your computer. An agent on "
+            f"another machine can only attach files from {inbox} there; the user can "
+            "also add a file to the record in the admin web.")
+    return path
+
+
 @mcp.tool()
 def memory_attach(namespace: str, name: str, file_path: str,
                   description: str = "") -> dict:
     """Attach a local file to a memory — a diagram, a photo of the built thing, a
     screenshot of the error, a datasheet extract.
 
-    The file is read from disk on the machine running this server, encrypted, and
-    stored inside the memory database, so it travels with it and is covered by the
+    The file is read from disk on the machine running this server (from another machine
+    only out of the server's inbox folder; the error names it), encrypted, and stored inside the memory database, so it travels with it and is covered by the
     same backup. Returns metadata only.
 
     Use it for what a record cannot say in words. Do not attach something you could
     just as well write down — text is searchable and cheap, a picture is neither.
     """
     _enforce(namespace, "w")
-    path = os.path.expanduser(file_path)
+    path = _source_path(file_path)
     if not os.path.isfile(path):
         raise ValueError(f"no such file: {file_path}")
     size = os.path.getsize(path)
@@ -602,12 +632,15 @@ def memory_attachment_get(namespace: str, name: str, attachment_id: str,
     Deliberately a path and not the bytes: an image inlined into the conversation can
     cost more context than the entire store, and it is usually not needed — knowing a
     diagram exists is often the whole point. Open the file yourself if you must see
-    inside it.
+    inside it. The path is on the server; `save_to` works only on that same machine.
     """
     _enforce(namespace, "r")
+    if save_to and _elsewhere():
+        raise ValueError("save_to is a path on the memory's server, so it can only be used "
+                         "by an agent running there; leave it out")
     meta, data = STORE.attachment(namespace, name, attachment_id, agent=_viewer())
     target = os.path.expanduser(save_to) if save_to else os.path.join(
-        ATTACHMENT_OUT, f"{attachment_id}-{meta['filename']}")
+        ATTACHMENT_OUT, f"{attachment_id}-{os.path.basename(meta['filename'])}")
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
     with open(target, "wb") as fh:
         fh.write(data)
@@ -650,7 +683,7 @@ def memory_tags() -> dict:
     """Existing tags with a record count. Look here BEFORE inventing a new one — a new
     tag can only be created after the user approves it (the new_tags parameter when
     writing)."""
-    return STORE.known_tags()
+    return STORE.known_tags(_viewer())
 
 
 @mcp.tool()
@@ -879,9 +912,17 @@ class BearerAuthMiddleware:
                 {"error": "unauthorized", "detail": "missing or invalid Bearer API key"},
                 status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
         token = current_agent.set(agent)
+        # scope["client"] is what app.Gate resolved. A forwarding header means a proxy
+        # stands in between, also one nobody configured as trusted.
+        client = (scope.get("client") or (None,))[0]
+        forwarded = any(k.lower() in (b"x-forwarded-for", b"forwarded", b"x-real-ip")
+                        for k, _ in scope.get("headers", []))
+        local = from_this_machine.set(
+            bool(client) and netconf.is_loopback(client) and not forwarded)
         try:
             await self.app(scope, receive, send)
         finally:
+            from_this_machine.reset(local)
             current_agent.reset(token)
 
 

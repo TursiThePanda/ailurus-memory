@@ -473,6 +473,7 @@ In the admin web each record has an Attachments panel: upload, download, delete,
 
 Three decisions worth knowing:
 
+- **Paths are on the computer that runs the memory.** An agent on that computer can attach any file it names. An agent connecting from another one can attach only files from the `inbox` folder inside the attachments folder (Settings, Installation, shows where that is) and cannot choose where an attachment is written. To add a file from your own computer, use the record's page in the admin web.
 - **Agents get a path, never the bytes.** An image base64-encoded into a conversation can cost more context than every record in the store put together, and usually the agent only needs to know the file exists. `memory_attachment_get` writes it to `~/.cache/ai-memory/attachments` and hands back the path.
 - **Attachments inherit the record's visibility.** There is no separate ACL: a file that outlived its record's `share` restriction, or the record's deletion, would be a hole in the per-record permissions. Deleting a record deletes its files; **a move re-points them first**, or promoting a record to `shared` would silently throw its diagram away.
 - **Downloads are always `Content-Disposition: attachment` with `nosniff`.** An attachment is arbitrary user-supplied content; rendering an uploaded `.html` or `.svg` inline would run script in the admin session's origin.

@@ -300,24 +300,34 @@ class SecureStore:
             (_now(), _safe(namespace), self._idx(namespace, name), action, agent, nonce, ct))
 
     # ---------- tags ----------
-    def known_tags(self) -> dict[str, int]:
+    def known_tags(self, viewer: str | None = None) -> dict[str, int]:
         """Existing tags with a record count. Derived from the data — a tag comes into
-        existence with its first use and disappears with its last."""
+        existence with its first use and disappears with its last.
+
+        With a `viewer`, only from the records that agent may read: a tag can name a
+        client or a project just as well as a record can."""
         counts: dict[str, int] = {}
         with self._lock:
-            rows = self.db.execute("SELECT nonce, ct FROM memories").fetchall()
-        for nonce, ct in rows:
-            for t in self.cipher.decrypt(nonce, ct).get("tags", []):
+            rows = self.db.execute("SELECT namespace, nonce, ct FROM memories").fetchall()
+        readable = {ns: viewer is None or self.can(viewer, ns, "r") for ns in {x[0] for x in rows}}
+        for ns, nonce, ct in rows:
+            if not readable[ns]:
+                continue
+            p = self.cipher.decrypt(nonce, ct)
+            if not self.can_record(viewer, p):
+                continue
+            for t in p.get("tags", []):
                 counts[t] = counts.get(t, 0) + 1
         return dict(sorted(counts.items()))
 
-    def _check_tags(self, tags: list[str] | None, new_tags: list[str] | None) -> None:
+    def _check_tags(self, tags: list[str] | None, new_tags: list[str] | None,
+                    viewer: str | None = None) -> None:
         """A new tag may only appear if the caller declares it in `new_tags` (meaning the
         user approved it). Prevents the taxonomy from fragmenting into 'net' / 'network' /
         'networking' depending on which model happens to be writing."""
         if not tags:
             return
-        known = self.known_tags()
+        known = self.known_tags(viewer)
         allowed = set(new_tags or [])
         unknown = [t for t in tags if t not in known and t not in allowed]
         if unknown:
@@ -359,13 +369,14 @@ class SecureStore:
               new_tags: list[str] | None = None, _trusted: bool = False,
               _action: str = "write", _author: str | None = None,
               _created: str | None = None, _share: list[str] | None = None,
-              note: str | None = None, reminder: dict | None = None) -> dict:
+              note: str | None = None, reminder: dict | None = None,
+               _viewer: str | None = None) -> dict:
         """`_author`/`_created`/`_share` carry provenance and the user's sharing
         setting over when a record is recreated elsewhere (a move) — without them the
         mover would become the author, the creation date would reset to now, and a
         restricted record would silently become visible to everyone."""
         if not _trusted:
-            self._check_tags(tags, new_tags)
+            self._check_tags(tags, new_tags, _viewer)
         with self._lock:
             namespace = _safe(namespace or agent or "shared")
             name = _safe(name or slugify(description)[:60])
@@ -408,13 +419,14 @@ class SecureStore:
                type: str | None = None, tags: list[str] | None = None,
                new_tags: list[str] | None = None, _trusted: bool = False,
                share: list[str] | None = None, _set_share: bool = False,
-               note: str | None = None, reminder: dict | None = None) -> dict:
+               note: str | None = None, reminder: dict | None = None,
+               _viewer: str | None = None) -> dict:
         """`share` is only honoured together with `_trusted` and `_set_share` — it is
         the user's control, set from the admin web. An agent must never be able to
         widen (or narrow) who can see a record; otherwise a model could simply grant
         itself access to something the user restricted."""
         if not _trusted:
-            self._check_tags(tags, new_tags)
+            self._check_tags(tags, new_tags, _viewer)
         if _set_share and not _trusted:
             raise PermissionError("share can only be set by the user, not by an agent")
         with self._lock:

@@ -88,6 +88,58 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 pass
         assert s.read("shared", "locked")["content"] == "keep" and s.read("notes", "j")
 
+        # tags: only from records the agent may read, in the list and in the error
+        s.write(content="t", description="t", agent="user", namespace="work", name="t",
+                tags=["client-acme"], _trusted=True)
+        s.write(content="t", description="t", agent="user", namespace="shared", name="t",
+                tags=["hidden-tag"], _share=["someone"], _trusted=True)
+        s.write(content="t", description="t", agent="user", namespace="notes", name="t",
+                tags=["open-tag"], _trusted=True)
+        assert set(server.memory_tags()) == {"open-tag"}, server.memory_tags()
+        server.memory_write("x", "x", namespace="notes", name="t2", tags=["open-tag"])
+        try:
+            server.memory_write("x", "x", namespace="notes", name="t3", tags=["client-acme"])
+            raise SystemExit("a tag from a denied namespace was taken as known")
+        except ValueError as e:
+            assert "open-tag" in str(e) and "hidden-tag" not in str(e)
+
+        # attachments: from another machine only the inbox, and no choice of target
+        out = server.ATTACHMENT_OUT = os.path.join(tmp, "att")
+        os.makedirs(server._inbox())
+        key, victim = os.path.join(tmp, "key"), os.path.join(tmp, "victim")
+        for path, text in ((key, "private"), (victim, "untouched"),
+                           (os.path.join(server._inbox(), "ok.txt"), "fine")):
+            with open(path, "w") as fh:
+                fh.write(text)
+        paths = [key, "../../key", "~/key"]
+        try:
+            os.symlink(key, os.path.join(server._inbox(), "link"))
+            paths.append("link")
+        except OSError:
+            pass  # Windows without the right to make links
+        for path in paths:
+            try:
+                server.memory_attach("notes", "j", path)
+                raise SystemExit(f"attached from outside the inbox: {path}")
+            except ValueError:
+                pass
+        meta = server.memory_attach("notes", "j", "ok.txt")
+        try:
+            server.memory_attachment_get("notes", "j", meta["id"], save_to=victim)
+            raise SystemExit("save_to was accepted from another machine")
+        except ValueError:
+            pass
+        assert open(victim).read() == "untouched"
+        got = server.memory_attachment_get("notes", "j", meta["id"])["path"]
+        assert os.path.dirname(got) == out and open(got).read() == "fine"
+        here = server.from_this_machine.set(True)
+        try:
+            server.memory_attach("notes", "j", key)
+            server.memory_attachment_get("notes", "j", meta["id"], save_to=victim)
+        finally:
+            server.from_this_machine.reset(here)
+        assert open(victim).read() == "fine", "on the same machine nothing changes"
+
         # look-alikes stay within what the agent may read
         from ai_memory.features import embed
         import numpy as np
@@ -105,6 +157,25 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         server.MODE_HTTP = False
     assert s.read("work", "rec")["content"] == "secret"
     print("MCP tools OK")
+
+    # --- who counts as "this machine" ---
+    import asyncio
+    seen = []
+
+    async def inner(scope, receive, send):
+        seen.append(server.from_this_machine.get())
+
+    async def ask(client, *headers):
+        await server.BearerAuthMiddleware(inner, s)(
+            {"type": "http", "path": "/mcp", "query_string": b"", "client": (client, 1),
+             "headers": [(b"authorization", b"Bearer " + key_bytes), *headers]}, None, None)
+
+    key_bytes = s.rotate_key("Bot - X").encode()
+    asyncio.run(ask("127.0.0.1"))
+    asyncio.run(ask("192.168.1.5"))
+    asyncio.run(ask("127.0.0.1", (b"X-Forwarded-For", b"192.168.1.5")))
+    assert seen == [True, False, False], seen
+    print("this machine or another OK")
     s.close()
 
 print("ALL OK")
