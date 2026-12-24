@@ -247,6 +247,19 @@ class SecureStore:
             return True
         return agent in share
 
+    def _last_version(self, namespace: str, idx: str) -> dict | None:
+        """The newest full version in a record's history (caller holds the lock).
+
+        For a DELETED record it is the only place that still says who might see it."""
+        for nonce, ct in self.db.execute(
+                "SELECT nonce, ct FROM history WHERE namespace=? AND name_idx=?"
+                " AND action IN ('write','update','revert') ORDER BY id DESC",
+                (_safe(namespace), idx)):
+            p = self.cipher.decrypt(nonce, ct)
+            if p.get("content") is not None:
+                return p
+        return None
+
     def _get_payload(self, namespace: str, name: str):
         idx = self._idx(namespace, name)
         row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=? AND name_idx=?",
@@ -778,16 +791,31 @@ class SecureStore:
         with self._lock:
             # the current record governs: history holds older payloads, and an agent
             # that may not see the record now must not reach its past versions either
-            current = self._get_payload(namespace, name)
+            # -- and deleting a restricted record must not be what opens it
+            current = (self._get_payload(namespace, name)
+                       or self._last_version(namespace, idx))
             if current is not None and not self.can_record(agent, current):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
             rows = self.db.execute(
                 "SELECT ts, action, agent, nonce, ct FROM history"
                 " WHERE namespace=? AND name_idx=? ORDER BY id",
                 (_safe(namespace), idx)).fetchall()
-        out = []
+        # A name can be used again after a delete. Each earlier life is judged by its own
+        # last version, or writing a new record over the name would open the old one.
+        lives: list[list] = [[]]
         for ts, action, by, nonce, ct in rows:
-            p = self.cipher.decrypt(nonce, ct)
+            lives[-1].append((ts, action, by, self.cipher.decrypt(nonce, ct)))
+            if action in ("delete", "purge"):
+                lives.append([])
+        if not lives[-1]:
+            lives.pop()
+        for life in lives[:-1]:
+            last = next((p for _, _, _, p in reversed(life)
+                         if p.get("content") is not None), None)
+            if last is not None and not self.can_record(agent, last):
+                life.clear()
+        out = []
+        for ts, action, by, p in (row for life in lives for row in life):
             out.append({"ts": ts, "action": action, "agent": by,
                         "description": p.get("description", ""), "type": p.get("type", "note"),
                         "tags": p.get("tags", []), "content": p.get("content"),
@@ -837,21 +865,25 @@ class SecureStore:
             rows = self.db.execute(sql, params).fetchall()
             hidden = set()
             if viewer is not None:
-                # a record that still exists and is restricted must not show up here;
-                # deleted records have no `share` left to consult, so they stay visible
-                # (their namespace ACL is enforced by the caller)
-                for ns_, nonce_, ct_ in self.db.execute(
-                        "SELECT namespace, nonce, ct FROM memories").fetchall():
-                    p_ = self.cipher.decrypt(nonce_, ct_)
-                    if not self.can_record(viewer, p_):
-                        hidden.add((ns_, p_.get("name")))
+                # a restricted record must not show up here, whether it still exists or
+                # was deleted; for a deleted one its last version says who could see it
+                live = set()
+                for ns_, idx_, nonce_, ct_ in self.db.execute(
+                        "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall():
+                    live.add((ns_, idx_))
+                    if not self.can_record(viewer, self.cipher.decrypt(nonce_, ct_)):
+                        hidden.add((ns_, idx_))
+                for ns_, idx_ in {(row[1], row[7]) for row in rows} - live:
+                    p_ = self._last_version(ns_, idx_)
+                    if p_ is not None and not self.can_record(viewer, p_):
+                        hidden.add((ns_, idx_))
         out = []
         for ts, ns, action, ag, nonce, ct, hid, idx in rows:
             try:
                 p = self.cipher.decrypt(nonce, ct)
             except Exception:
                 continue
-            if (ns, p.get("name")) in hidden:
+            if (ns, idx) in hidden or not self.can_record(viewer, p):
                 continue
             row = {"ts": ts, "action": action, "agent": ag, "namespace": ns,
                    "name": p.get("name", "?"), "description": p.get("description", "")}
@@ -953,10 +985,14 @@ class SecureStore:
             t = versions[version]
         except IndexError:
             raise IndexError(f"version {version} does not exist (there are {len(versions)})")
+        with self._lock:
+            last = self._last_version(namespace, self._idx(namespace, name)) or {}
+        # `_share` counts only when the record was deleted (write() keeps a live one's):
+        # bringing a record back must not lift the restriction the user put on it
         return self.write(content=t["content"], description=t.get("description", ""),
                           agent=agent, namespace=namespace, name=name,
                           type=t.get("type", "note"), tags=t.get("tags"), _action="revert",
-                          reminder=t.get("reminder"))
+                          _share=last.get("share"), reminder=t.get("reminder"))
 
     # ---------- auth (agents / keys / permissions) ----------
     def _agent_rec(self, name: str):

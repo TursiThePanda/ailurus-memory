@@ -16,6 +16,11 @@ private repository; their entries are summaries of its history.
   updating, permissions that were silently ignored start to apply, so check the matrix on
   the overview page.** Where two spellings of one namespace had different permissions, the
   stricter one is kept.
+- **Deleting a record restricted to some agents opened it to the others.** Its old versions
+  became readable through `memory_history`, its name and description through
+  `memory_audit`, and `memory_revert` brought it back without the restriction. The last
+  version now decides who may see a deleted record, and a restored one keeps its
+  restriction.
 
 ### Fixed
 - The permission matrix showed an agent's own namespace twice when the agent's name had a

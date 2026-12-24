@@ -128,5 +128,36 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           len(s.list(agent="lmstudio-local")) == 1  # 'open' is still restricted
           and s.read("shared", "restricted", agent="lmstudio-local") is not None)
 
+    # deleting a restricted record must not be what opens it
+    s.write(content="hush", description="hush hush", agent="claude", namespace="shared",
+            name="gone", _share=["claude"], _trusted=True)
+    s.delete("shared", "gone", agent="claude")
+
+    def refused(call):
+        try:
+            call()
+        except FileNotFoundError:
+            return True
+        return False
+
+    check("history of a deleted restricted record stays closed",
+          refused(lambda: s.history("shared", "gone", agent="lmstudio-local")))
+    check("audit does not describe it",
+          "hush hush" not in {r["description"] for r in s.audit(viewer="lmstudio-local")}
+          and "gone" not in {r["name"] for r in s.audit(viewer="lmstudio-local")})
+    check("a foreign agent cannot bring it back",
+          refused(lambda: s.revert("shared", "gone", -1, agent="lmstudio-local")))
+    s.revert("shared", "gone", -1, agent="claude")
+    check("brought back, it is still restricted",
+          s.read("shared", "gone")["share"] == ["claude"])
+    s.delete("shared", "gone", agent="claude")
+    s.write(content="mine", description="new", agent="lmstudio-local",
+            namespace="shared", name="gone")
+    check("reusing its name does not open the old versions",
+          {h["content"] for h in s.history("shared", "gone", agent="lmstudio-local")}
+          == {"mine"})
+    check("the user sees all of it",
+          "hush" in {h["content"] for h in s.history("shared", "gone")})
+
 print("\n" + ("SHARE OK " if ok else "SHARE FAILED"))
 sys.exit(0 if ok else 1)
