@@ -22,7 +22,7 @@
 # The base is pinned by the digest of its multi-arch INDEX (not of one platform's
 # manifest), so the amd64 and the arm64 builds both resolve to the same release.
 # Dependabot (.github/dependabot.yml) proposes digest bumps; refresh the lock after one.
-FROM docker.io/library/python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS base
+FROM docker.io/library/python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
