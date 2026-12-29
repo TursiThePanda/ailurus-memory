@@ -22,19 +22,11 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
-LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
+from ai_memory.features import links
 
-# Code is quoted, not linked: a `[[name]]` inside backticks or a fenced block is an
-# example of the syntax (the conventions and the instructions are full of them).
-CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
-
-# Placeholders people write when they talk ABOUT links in prose -- "keeps a one-line
-# [[link]]". Measured 2026-11-17: these were 2 of the 6 "broken links" in the live
-# store, and both were records explaining the convention.
-LINK_PLACEHOLDERS = frozenset({
-    "link", "links", "name", "names", "their-name", "record", "record-name", "ns/name",
-    "namespace/name", "...", "x",
-})
+LINK_RE = links.LINK_RE
+CODE_RE = links.CODE_RE
+LINK_PLACEHOLDERS = links.LINK_PLACEHOLDERS
 
 # How alike a name must be to be offered as the intended target of a broken link.
 # High on purpose: a suggestion is what lets an agent fix the link without asking, so
@@ -139,9 +131,8 @@ def check_links(records: list[dict]) -> list[dict]:
     full = {f"{r['namespace']}/{r['name']}" for r in records}
     out = []
     for r in records:
-        text = CODE_RE.sub(" ", r.get("content") or "")
-        for target in dict.fromkeys(t.strip() for t in LINK_RE.findall(text)):
-            if target.lower() in LINK_PLACEHOLDERS or target in names or target in full:
+        for target in links.extract_targets(r.get("content") or ""):
+            if target in names or target in full:
                 continue
             bare = target.rsplit("/", 1)[-1]
             close = difflib.get_close_matches(bare, names, n=1, cutoff=SUGGEST_CUTOFF)

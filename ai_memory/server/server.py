@@ -743,6 +743,7 @@ def memory_move(namespace: str, name: str, to_namespace: str,
     # this in the other order would silently lose them
     moved_files = STORE.move_attachments(namespace, name, to_namespace, target)
     STORE.delete(namespace, name, agent=_agent(), _moved=True)
+    STORE.sync_incoming_links(to_namespace, target, viewer=_viewer())
     if moved_files:
         out = {**out, "attachments_moved": moved_files}
     return {"moved": f"{namespace}/{name} -> {to_namespace}/{target}", **out}

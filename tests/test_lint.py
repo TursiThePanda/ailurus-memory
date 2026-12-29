@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     # links that are NOT broken, measured on the live store 2026-11-17: the full
     # ns/name form, syntax examples in prose, and anything quoted as code
     s.write(content="See [[shared/good]]. Keep a one-line [[link]] to [[links]].\n"
+                    "Aliases: [[good|Good Alias]], [[shared/good|Full Alias]], [[ghost|Missing]].\n"
                     "Write it as `[[ghost-in-code]]`, or:\n```\n[[ghost-in-fence]]\n```\n"
                     "But [[shared/ghost]] and [[goood]] are real mistakes.",
             description="links in every form", agent="claude",
@@ -68,6 +69,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     found = [f for f in lint.check_links(s.dump()) if f["name"] == "forms"]
     targets = {f["target"] for f in found}
     check("ns/name link to an existing record resolves", "shared/good" not in targets)
+    check("aliased links to existing records resolve",
+          "good|Good Alias" not in targets and "shared/good|Full Alias" not in targets)
+    check("aliased broken link reports the bare target", "ghost" in targets)
     check("placeholder words are not links", not ({"link", "links"} & targets))
     check("links inside code are ignored",
           not ({"ghost-in-code", "ghost-in-fence"} & targets))
