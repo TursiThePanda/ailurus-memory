@@ -534,6 +534,24 @@ CS = {
     "Upload a certificate and key first.": "Nejdřív nahraj certifikát a klíč.",
     "Both files are needed.": "Jsou potřeba oba soubory.",
     "Invalid request (CSRF).": "Neplatný požadavek (CSRF).",
+    # second brain UI (PR 3)
+    "Folders": "Složky",
+    "All": "Vše",
+    "Backlinks": "Zpětné odkazy",
+    "No other records link here yet.": "Žádný jiný záznam sem zatím neodkazuje.",
+    "Edit": "Upravit",
+    "Split": "Rozdělený",
+    "Close": "Zavřít",
+    "Changes": "Změny",
+    "Actions": "Akce",
+    "Restore this version": "Obnovit tuto verzi",
+    "Restore version #{n}? Current content will stay in history.":
+        "Obnovit verzi #{n}? Současný obsah zůstane v historii.",
+    "Insert wiki-link": "Vložit wiki-odkaz",
+    "Broken link: target record does not exist": "Rozbitý odkaz: cílový záznam neexistuje",
+    "No matching records": "Žádné odpovídající záznamy",
+    "Failed to load version.": "Nepodařilo se načíst verzi.",
+    "Failed to restore version.": "Nepodařilo se obnovit verzi.",
 }
 
 

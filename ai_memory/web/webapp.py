@@ -46,6 +46,7 @@ from ai_memory.features import restore
 from ai_memory.features import instructions as ai_instructions
 from ai_memory.core import keystore
 from ai_memory.features import clock
+from ai_memory.features import links
 from ai_memory.features import lint
 from ai_memory.features import namespaces
 from ai_memory.features import reminders
@@ -222,6 +223,68 @@ textarea.editor{width:100%;font-family:ui-monospace,monospace;font-size:.9rem;
                 line-height:1.45;background:var(--surface);color:var(--fg);
                 border:1px solid var(--border);border-radius:9px;padding:.7rem;
                 resize:vertical;tab-size:2}
+.memlayout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:1rem;align-items:start}
+.memmain{min-width:0}
+.tagtree{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+         padding:.8rem .9rem;box-shadow:var(--shadow);font-size:.9rem}
+.tagtree h3{margin:0 0 .5rem;font-size:.92rem}
+.tagtree ul{list-style:none;margin:0;padding:0}
+.tagtree ul ul{margin:.1rem 0 .2rem .9rem;border-left:1px solid var(--border);padding-left:.45rem}
+.treeitem{display:flex;justify-content:space-between;align-items:center;gap:.4rem;
+          padding:.22rem .45rem;border-radius:6px;color:var(--fg);text-decoration:none;
+          overflow-wrap:anywhere}
+.treeitem:hover{background:var(--surface2);text-decoration:none}
+.treeitem.here{background:var(--accent-soft);box-shadow:inset 2px 0 0 var(--accent);font-weight:600}
+.treecnt{color:var(--muted);font-size:.78rem;font-variant-numeric:tabular-nums;flex:none}
+.treebranch>summary{display:flex;align-items:center;gap:.2rem;cursor:pointer;list-style:none;
+                    padding:.08rem 0}
+.treebranch>summary::-webkit-details-marker{display:none}
+.treebranch>summary::before{content:"\25b8";color:var(--muted);font-size:.75rem;width:.85rem;
+                            text-align:center;flex:none}
+.treebranch[open]>summary::before{content:"\25be"}
+.treebranch>summary>.treeitem{flex:1;min-width:0}
+.treeleaf>.treeitem{margin-left:1rem}
+.edbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.35rem;
+       margin:.35rem 0 .4rem}
+.edbar .edgroup{display:flex;flex-wrap:wrap;gap:.25rem;align-items:center}
+.edbar button{margin:0;padding:.28rem .58rem;font-size:.82rem;border-radius:7px}
+.edbar button.active{background:var(--accent-soft);border-color:var(--accent);color:var(--fg)}
+.edwrap.mode-edit .mdpreview{display:none}
+.edwrap.mode-preview .edpane{display:none}
+.edwrap.mode-split{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;align-items:stretch}
+.edpane{position:relative;min-width:0}
+.mdpreview{background:var(--surface);border:1px solid var(--border);border-radius:9px;
+           padding:.8rem 1rem;min-height:22rem;max-height:70vh;overflow-y:auto;
+           overflow-wrap:anywhere;font-size:.94rem;line-height:1.55}
+.mdpreview h1,.mdpreview h2,.mdpreview h3,.mdpreview h4,.mdpreview h5,.mdpreview h6{
+           margin:.9rem 0 .4rem;line-height:1.25}
+.mdpreview h1:first-child,.mdpreview h2:first-child,.mdpreview h3:first-child{margin-top:0}
+.mdpreview p{margin:.45rem 0}
+.mdpreview ul,.mdpreview ol{margin:.4rem 0 .4rem 1.3rem;padding:0}
+.mdpreview blockquote{margin:.5rem 0;padding:.2rem .8rem;border-left:3px solid var(--border);
+                      color:var(--muted)}
+.mdpreview pre{margin:.6rem 0;overflow-x:auto}
+.mdpreview table{margin:.6rem 0;font-size:.88rem}
+.mdpreview a.wikilink{background:var(--accent-soft);padding:.04rem .32rem;border-radius:5px;
+                      color:var(--link);font-weight:500}
+.mdpreview span.wikilink.broken{border-bottom:1px dashed var(--warn);color:var(--warn);
+                                padding:.04rem .2rem}
+.mdpreview hr{border:none;border-top:1px solid var(--border);margin:.9rem 0}
+.acbox{position:absolute;left:0;right:0;z-index:10;background:var(--surface);
+       border:1px solid var(--border);border-radius:9px;box-shadow:var(--shadow);
+       max-height:240px;overflow-y:auto;margin-top:.2rem}
+.acitem{display:flex;justify-content:space-between;gap:.6rem;padding:.4rem .65rem;
+        cursor:pointer;font-size:.86rem;border-bottom:1px solid var(--border)}
+.acitem:last-child{border-bottom:none}
+.acitem.active,.acitem:hover{background:var(--accent-soft)}
+.acitem .acname{font-weight:600;white-space:nowrap}
+.acitem .acdesc{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acempty{padding:.45rem .65rem;color:var(--muted);font-size:.85rem}
+.backlinks{list-style:none;padding:0;margin:0}
+.backlinks li{padding:.22rem 0;overflow-wrap:anywhere}
+#ver-dialog{width:min(48rem,calc(100% - 2rem))}
+#ver-content{max-height:55vh;overflow:auto;margin:.6rem 0}
+@media (max-width:860px){.memlayout,.edwrap.mode-split{grid-template-columns:1fr}}
 @media (max-width:640px){header .in{gap:.5rem}nav{order:3;width:100%}main{padding:1rem}}
 """
 
@@ -1121,10 +1184,77 @@ def _qs(**params) -> str:
     return "&".join(f"{k}={quote_plus(v)}" for k, v in params.items() if v)
 
 
+def _tag_matches(record_tags: list[str], want: str) -> bool:
+    """Hierarchical prefix match: ``homelab`` matches ``homelab`` and ``homelab/*``."""
+    prefix = want.strip().lstrip("#")
+    if not prefix:
+        return True
+    sub = prefix + "/"
+    return any(tg == prefix or tg.startswith(sub) for tg in record_tags)
+
+
+def _build_tag_tree(records: list[dict]) -> dict:
+    root: dict = {"children": {}, "records": set()}
+    for m in records:
+        key = (m["namespace"], m["name"])
+        for tg in m.get("tags") or []:
+            parts = [p for p in tg.split("/") if p]
+            if not parts:
+                continue
+            node = root
+            for part in parts:
+                node = node["children"].setdefault(part, {"children": {}, "records": set()})
+                node["records"].add(key)
+    return root
+
+
+def _tag_tree_html(records: list[dict], ns: str, type_: str, tag: str, q: str) -> str:
+    tree = _build_tag_tree(records)
+    if not tree["children"]:
+        return ""
+    active = tag.strip().lstrip("#")
+
+    def render_nodes(children: dict, prefix: str) -> str:
+        items = []
+        for seg in sorted(children):
+            node = children[seg]
+            full = f"{prefix}/{seg}" if prefix else seg
+            cnt = len(node["records"])
+            is_here = active == full
+            href = f"/memories?{_qs(ns=ns, type=type_, tag=full, q=q)}"
+            cls = "treeitem here" if is_here else "treeitem"
+            if node["children"]:
+                is_open = is_here or active.startswith(full + "/")
+                inner = render_nodes(node["children"], full)
+                items.append(
+                    f"<li><details class=treebranch{' open' if is_open else ''}>"
+                    f"<summary><a class='{cls}' href='{href}'><span>{esc(seg)}</span>"
+                    f"<span class=treecnt>{cnt}</span></a></summary>"
+                    f"<ul>{inner}</ul></details></li>")
+            else:
+                items.append(
+                    f"<li class=treeleaf><a class='{cls}' href='{href}'>"
+                    f"<span>{esc(seg)}</span><span class=treecnt>{cnt}</span></a></li>")
+        return "".join(items)
+
+    all_href = f"/memories?{_qs(ns=ns, type=type_, q=q)}"
+    all_cls = "treeitem here" if not active else "treeitem"
+    return (
+        f"<aside class=tagtree aria-label='{esc(t('Folders'))}'>"
+        f"<h3>{esc(t('Folders'))}</h3>"
+        f"<ul><li><a class='{all_cls}' href='{all_href}'><span>{esc(t('All'))}</span>"
+        f"<span class=treecnt>{len(records)}</span></a></li>"
+        f"{render_nodes(tree['children'], '')}</ul></aside>")
+
+
 def _filter_bar(namespaces: list[str], types: list[str], tags: dict[str, int],
-                ns: str, type_: str, tag: str, q: str) -> str:
+                ns: str, type_: str, tag: str, q: str,
+                tag_prefix_count: int | None = None) -> str:
     def opts(values, current, any_label):
         out = [f"<option value=''>{esc(any_label)}</option>"]
+        if values is tags and current and current not in tags:
+            cnt = f" ({tag_prefix_count})" if tag_prefix_count is not None else ""
+            out.append(f"<option value='{esc(current)}' selected>{esc(current)}{cnt}</option>")
         for v in values:
             label = f"{v} ({tags[v]})" if values is tags else v
             sel = " selected" if v == current else ""
@@ -1285,15 +1415,19 @@ async def memories(request: Request):
     q = request.query_params.get("q", "").strip()
 
     if q:
-        # full-text goes through search(), which ranks by score; the other filters
-        # still apply so a query can be narrowed by namespace/type/tag
+        # full-text goes through search(), which ranks by score; tag filtering is
+        # applied below as a hierarchical prefix match (e.g. homelab -> homelab/*)
         items = STORE.search(q, namespaces=[ns] if ns else None, limit=500,
-                             type=type_ or None, tags=[tag] if tag else None)
+                             type=type_ or None)
     else:
-        items = STORE.list(ns or None, type=type_ or None, tags=[tag] if tag else None)
+        items = STORE.list(ns or None, type=type_ or None)
+    if tag:
+        items = [m for m in items if _tag_matches(m.get("tags") or [], tag)]
     everything = STORE.list()
     namespaces = sorted({m["namespace"] for m in everything})
     types = sorted({m["type"] for m in everything})
+    tag_prefix_count = (sum(1 for m in everything if _tag_matches(m.get("tags") or [], tag))
+                        if tag else None)
 
     sizes = STORE.sizes()
     cols = 5
@@ -1324,14 +1458,18 @@ async def memories(request: Request):
 
     title = t("Memory: all") if not (ns or type_ or tag or q) else t("Memory: filtered")
     count = t("{n} of {total} records").format(n=len(items), total=len(everything))
+    table_block = (f"<p class=muted>{esc(count)}</p>"
+                   f"<div class=tablewrap><table><thead><tr><th></th>{th(t('name'))}"
+                   f"{th(t('description'), False)}"
+                   f"{th(t('tags'))}"
+                   f"{th(t('updated'))}</tr></thead>"
+                   f"<tbody>{rows}</tbody></table></div>")
+    sidebar = _tag_tree_html(everything, ns, type_, tag, q)
+    main_block = (f"<div class=memlayout>{sidebar}<div class=memmain>{table_block}</div></div>"
+                  if sidebar else table_block)
     body = (f"<h2>{esc(title)}</h2>"
-            f"{_filter_bar(namespaces, types, STORE.known_tags(), ns, type_, tag, q)}"
-            f"<p class=muted>{esc(count)}</p>"
-            f"<div class=tablewrap><table><thead><tr><th></th>{th(t('name'))}"
-            f"{th(t('description'), False)}"
-            f"{th(t('tags'))}"
-            f"{th(t('updated'))}</tr></thead>"
-            f"<tbody>{rows}</tbody></table></div>{ROW_TOGGLE_JS}{SORT_JS}")
+            f"{_filter_bar(namespaces, types, STORE.known_tags(), ns, type_, tag, q, tag_prefix_count)}"
+            f"{main_block}{ROW_TOGGLE_JS}{SORT_JS}")
     return layout(title, body, wide=True)
 
 
@@ -1517,6 +1655,423 @@ def _attachments_panel(request: Request, ns: str, name: str) -> str:
 """
 
 
+MEMORY_EDITOR_JS = r"""<script>
+(function () {
+  var metaEl = document.getElementById('mem-meta');
+  var ta = document.getElementById('mem-content');
+  if (!metaEl || !ta) return;
+  var meta = JSON.parse(metaEl.textContent);
+  var i18n = meta.i18n || {};
+  var wrap = document.getElementById('edwrap');
+  var preview = document.getElementById('mem-preview');
+  var acBox = document.getElementById('wiki-ac');
+  var placeholders = new Set(meta.placeholders || []);
+
+  var byFull = {};
+  var byName = {};
+  (meta.records || []).forEach(function (r) {
+    var key = r.ns + '/' + r.name;
+    byFull[key] = r;
+    byFull[key.toLowerCase()] = byFull[key.toLowerCase()] || r;
+    if (!byName[r.name]) byName[r.name] = [];
+    byName[r.name].push(r);
+  });
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function resolveLink(rawTarget) {
+    var target = rawTarget.trim();
+    if (!target || placeholders.has(target.toLowerCase())) return null;
+    if (target.indexOf('/') >= 0) {
+      return byFull[target] || byFull[target.toLowerCase()] || false;
+    }
+    var list = byName[target] || byName[target.toLowerCase()] || [];
+    if (list.length === 0) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].ns === meta.ns) return list[i];
+    }
+    for (var j = 0; j < list.length; j++) {
+      if (list[j].ns === 'shared') return list[j];
+    }
+    if (list.length === 1) return list[0];
+    return false;
+  }
+
+  function renderInline(text) {
+    var codes = [];
+    var s = text.replace(/`([^`\n]+)`/g, function (_, c) {
+      var idx = codes.length;
+      codes.push('<code>' + escHtml(c) + '</code>');
+      return '\x00C' + idx + '\x00';
+    });
+    var links = [];
+    s = s.replace(/\[\[([^\[\]\n]+)\]\]/g, function (m, inner) {
+      var parts = inner.split('|');
+      var target = parts[0].trim();
+      var label = (parts.length > 1 ? parts.slice(1).join('|') : target).trim();
+      if (!target || placeholders.has(target.toLowerCase())) {
+        var pi = links.length;
+        links.push('<code>' + escHtml(m) + '</code>');
+        return '\x00L' + pi + '\x00';
+      }
+      var hit = resolveLink(target);
+      var idx = links.length;
+      if (hit) {
+        var href = '/memory?ns=' + encodeURIComponent(hit.ns) + '&name=' + encodeURIComponent(hit.name);
+        links.push('<a class="wikilink" href="' + escHtml(href) + '" title="' + escHtml(hit.ns + '/' + hit.name) + '">' + escHtml(label) + '</a>');
+      } else {
+        links.push('<span class="wikilink broken" title="' + escHtml(i18n.brokenLink || 'Broken link') + '">' + escHtml(label) + '</span>');
+      }
+      return '\x00L' + idx + '\x00';
+    });
+    s = escHtml(s);
+    s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, function (m, label, url) {
+      var safe = /^(?:https?:\/\/|mailto:|\/(?!\/))/i.test(url);
+      if (!safe) return m;
+      return '<a href="' + url + '" rel="noopener noreferrer">' + label + '</a>';
+    });
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+    s = s.replace(/\x00L(\d+)\x00/g, function (_, i) { return links[Number(i)]; });
+    s = s.replace(/\x00C(\d+)\x00/g, function (_, i) { return codes[Number(i)]; });
+    return s;
+  }
+
+  function renderMarkdown(src) {
+    var text = String(src || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var blocks = [];
+    text = text.replace(/```([^\n]*)\n([\s\S]*?)```/g, function (_, lang, code) {
+      var idx = blocks.length;
+      blocks.push('<pre><code>' + escHtml(code.replace(/\n$/, '')) + '</code></pre>');
+      return '\n\x00B' + idx + '\x00\n';
+    });
+    var lines = text.split('\n');
+    var out = [];
+    var i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      var bm = line.match(/^\x00B(\d+)\x00$/);
+      if (bm) { out.push(blocks[Number(bm[1])]); i++; continue; }
+      var hm = line.match(/^(#{1,6})\s+(.+)$/);
+      if (hm) {
+        var lvl = hm[1].length;
+        out.push('<h' + lvl + '>' + renderInline(hm[2]) + '</h' + lvl + '>');
+        i++; continue;
+      }
+      if (/^(?:---+|\*\*\*+|___+)\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+      if (/^>\s?/.test(line)) {
+        var q = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) {
+          q.push(lines[i].replace(/^>\s?/, ''));
+          i++;
+        }
+        out.push('<blockquote>' + q.map(renderInline).join('<br>') + '</blockquote>');
+        continue;
+      }
+      if (line.indexOf('|') >= 0 && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1])) {
+        var splitRow = function (r) {
+          return r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); });
+        };
+        var head = splitRow(line);
+        i += 2;
+        var tbody = [];
+        while (i < lines.length && lines[i].indexOf('|') >= 0 && lines[i].trim()) {
+          tbody.push('<tr>' + splitRow(lines[i]).map(function (c) { return '<td>' + renderInline(c) + '</td>'; }).join('') + '</tr>');
+          i++;
+        }
+        out.push('<table><thead><tr>' + head.map(function (c) { return '<th>' + renderInline(c) + '</th>'; }).join('') + '</tr></thead><tbody>' + tbody.join('') + '</tbody></table>');
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        var ul = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          ul.push('<li>' + renderInline(lines[i].replace(/^\s*[-*+]\s+/, '')) + '</li>');
+          i++;
+        }
+        out.push('<ul>' + ul.join('') + '</ul>');
+        continue;
+      }
+      if (/^\s*\d+\.\s+/.test(line)) {
+        var ol = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          ol.push('<li>' + renderInline(lines[i].replace(/^\s*\d+\.\s+/, '')) + '</li>');
+          i++;
+        }
+        out.push('<ol>' + ol.join('') + '</ol>');
+        continue;
+      }
+      var para = [];
+      while (i < lines.length && lines[i].trim() && !/^(?:#{1,6}\s|>\s?|\x00B\d+\x00$|\s*[-*+]\s|\s*\d+\.\s|---+$|\*\*\*+$|___+$)/.test(lines[i])) {
+        para.push(lines[i]);
+        i++;
+      }
+      if (!para.length) { para.push(lines[i]); i++; }
+      out.push('<p>' + para.map(renderInline).join('<br>') + '</p>');
+    }
+    return out.join('\n');
+  }
+
+  function updatePreview() {
+    preview.innerHTML = renderMarkdown(ta.value);
+  }
+
+  var MODE_KEY = 'aimem_editor_mode';
+  function setMode(mode) {
+    if (mode !== 'edit' && mode !== 'split' && mode !== 'preview') mode = 'edit';
+    wrap.className = 'edwrap mode-' + mode;
+    document.querySelectorAll('.edmode').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.mode === mode);
+    });
+    if (mode !== 'edit') updatePreview();
+    try { localStorage.setItem(MODE_KEY, mode); } catch (_) {}
+  }
+
+  var savedMode = 'edit';
+  try { savedMode = localStorage.getItem(MODE_KEY) || 'edit'; } catch (_) {}
+  setMode(savedMode);
+
+  document.querySelectorAll('.edmode').forEach(function (b) {
+    b.addEventListener('click', function () { setMode(b.dataset.mode); });
+  });
+
+  function wrapSel(before, after, fallback) {
+    var s = ta.selectionStart, e = ta.selectionEnd;
+    var val = ta.value;
+    var inner = val.slice(s, e) || fallback;
+    ta.value = val.slice(0, s) + before + inner + after + val.slice(e);
+    ta.focus();
+    ta.selectionStart = s + before.length;
+    ta.selectionEnd = s + before.length + inner.length;
+    ta.dispatchEvent(new Event('input'));
+  }
+
+  document.querySelectorAll('.edtool').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var act = b.dataset.act;
+      if (act === 'bold') wrapSel('**', '**', 'bold');
+      else if (act === 'italic') wrapSel('*', '*', 'italic');
+      else if (act === 'h2') wrapSel('\n## ', '\n', 'Heading');
+      else if (act === 'code') wrapSel('`', '`', 'code');
+      else if (act === 'list') wrapSel('\n- ', '', 'item');
+      else if (act === 'link') {
+        var s = ta.selectionStart, e = ta.selectionEnd;
+        var val = ta.value;
+        var sel = val.slice(s, e);
+        ta.value = val.slice(0, s) + '[[' + sel + val.slice(e);
+        ta.focus();
+        ta.selectionStart = ta.selectionEnd = s + 2 + sel.length;
+        updateAc();
+      }
+    });
+  });
+
+  // ---------- [[ autocomplete ----------
+  var acItems = [];
+  var acIdx = 0;
+  var acStart = -1;
+
+  function insideCodeAt(pos) {
+    var before = ta.value.slice(0, pos);
+    var fences = (before.match(/```/g) || []).length;
+    if (fences % 2 === 1) return true;
+    var lineStart = before.lastIndexOf('\n') + 1;
+    var line = before.slice(lineStart);
+    return ((line.match(/`/g) || []).length % 2) === 1;
+  }
+
+  function formatInsertion(r) {
+    var sameNs = r.ns === meta.ns;
+    if (sameNs) return r.name;
+    var list = byName[r.name] || [];
+    var hasSame = list.some(function (x) { return x.ns === meta.ns; });
+    if (r.ns === 'shared' && !hasSame) return r.name;
+    if (list.length === 1) return r.name;
+    return r.ns + '/' + r.name;
+  }
+
+  function hideAc() {
+    acBox.hidden = true;
+    acBox.textContent = '';
+    acItems = [];
+    acIdx = 0;
+    acStart = -1;
+  }
+
+  function chooseAc(idx) {
+    var r = acItems[idx];
+    if (!r || acStart < 0) return;
+    var pos = ta.selectionStart;
+    var after = ta.value.slice(pos);
+    var tail = after.slice(0, 2) === ']]' ? '' : ']]';
+    var insert = '[[' + formatInsertion(r) + tail;
+    ta.value = ta.value.slice(0, acStart) + insert + after;
+    var caret = acStart + insert.length;
+    ta.selectionStart = ta.selectionEnd = caret;
+    hideAc();
+    ta.focus();
+    if (!wrap.classList.contains('mode-edit')) updatePreview();
+  }
+
+  function renderAc() {
+    acBox.textContent = '';
+    if (!acItems.length) {
+      var empty = document.createElement('div');
+      empty.className = 'acempty';
+      empty.textContent = i18n.noMatch || 'No matching records';
+      acBox.appendChild(empty);
+      acBox.hidden = false;
+      return;
+    }
+    acItems.forEach(function (r, idx) {
+      var row = document.createElement('div');
+      row.className = 'acitem' + (idx === acIdx ? ' active' : '');
+      row.setAttribute('role', 'option');
+      var nm = document.createElement('span');
+      nm.className = 'acname';
+      nm.textContent = r.ns + '/' + r.name;
+      var ds = document.createElement('span');
+      ds.className = 'acdesc';
+      ds.textContent = r.desc || '';
+      row.appendChild(nm);
+      row.appendChild(ds);
+      row.addEventListener('mousedown', function (ev) {
+        ev.preventDefault();
+        chooseAc(idx);
+      });
+      acBox.appendChild(row);
+    });
+    acBox.hidden = false;
+  }
+
+  function updateAc() {
+    var pos = ta.selectionStart;
+    if (pos !== ta.selectionEnd || insideCodeAt(pos)) { hideAc(); return; }
+    var before = ta.value.slice(0, pos);
+    var m = before.match(/\[\[([^\[\]\n|]*)$/);
+    if (!m) { hideAc(); return; }
+    acStart = pos - m[0].length;
+    var needle = m[1].trim().toLowerCase();
+    acItems = (meta.records || []).filter(function (r) {
+      if (!needle) return true;
+      var full = (r.ns + '/' + r.name).toLowerCase();
+      return full.indexOf(needle) >= 0 || (r.desc || '').toLowerCase().indexOf(needle) >= 0;
+    }).slice(0, 12);
+    acIdx = 0;
+    renderAc();
+  }
+
+  ta.addEventListener('input', function () {
+    if (!wrap.classList.contains('mode-edit')) updatePreview();
+    updateAc();
+  });
+  ta.addEventListener('click', updateAc);
+  ta.addEventListener('blur', function () { setTimeout(hideAc, 120); });
+  ta.addEventListener('keydown', function (ev) {
+    if (acBox.hidden || !acItems.length) {
+      if (ev.key === 'Escape' && !acBox.hidden) hideAc();
+      return;
+    }
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      acIdx = (acIdx + 1) % acItems.length;
+      renderAc();
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      acIdx = (acIdx - 1 + acItems.length) % acItems.length;
+      renderAc();
+    } else if (ev.key === 'Enter' || ev.key === 'Tab') {
+      ev.preventDefault();
+      chooseAc(acIdx);
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      hideAc();
+    }
+  });
+
+  // ---------- history preview & restore ----------
+  var dlg = document.getElementById('ver-dialog');
+  var dlgTitle = document.getElementById('ver-title');
+  var dlgMeta = document.getElementById('ver-meta');
+  var dlgContent = document.getElementById('ver-content');
+  var dlgRestore = document.getElementById('ver-restore-btn');
+  var dlgClose = document.getElementById('ver-close-btn');
+  var activeVer = null;
+
+  function doRestore(ver) {
+    var msg = (i18n.confirmRestore || 'Restore version #{n}? Current content will stay in history.').replace('{n}', String(ver));
+    if (!window.confirm(msg)) return;
+    fetch('/api/memory/restore', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': meta.csrf,
+      },
+      body: JSON.stringify({ ns: meta.ns, name: meta.name, version: Number(ver) }),
+    }).then(function (res) {
+      if (!res.ok) throw new Error('restore failed');
+      window.location.href = '/memory?ns=' + encodeURIComponent(meta.ns) + '&name=' + encodeURIComponent(meta.name) + '&saved=1';
+    }).catch(function () {
+      window.alert(i18n.restoreFail || 'Failed to restore version.');
+    });
+  }
+
+  document.addEventListener('click', function (ev) {
+    var pv = ev.target.closest('.ver-preview');
+    if (pv && dlg) {
+      var ver = Number(pv.dataset.version);
+      activeVer = ver;
+      fetch('/api/memory/version?ns=' + encodeURIComponent(meta.ns) + '&name=' + encodeURIComponent(meta.name) + '&version=' + ver)
+        .then(function (res) {
+          if (!res.ok) throw new Error('load failed');
+          return res.json();
+        })
+        .then(function (d) {
+          dlgTitle.textContent = (i18n.version || 'Version') + ' #' + d.version + ' — ' + (d.action || '');
+          var changed = (d.changed || []).join(', ');
+          var delta = (d.chars >= 0 ? '+' : '') + String(d.chars || 0);
+          dlgMeta.textContent = (d.agent || '') + ' · ' + (d.ts || '') +
+            (changed ? ' · ' + (i18n.changes || 'Changes') + ': ' + changed + ' (' + delta + ')' : '');
+          dlgContent.textContent = d.content || '';
+          if (dlgRestore) {
+            dlgRestore.hidden = pv.dataset.latest === '1';
+          }
+          if (typeof dlg.showModal === 'function') dlg.showModal();
+          else dlg.setAttribute('open', '');
+        })
+        .catch(function () {
+          window.alert(i18n.loadFail || 'Failed to load version.');
+        });
+      return;
+    }
+    var rb = ev.target.closest('.ver-restore');
+    if (rb) {
+      doRestore(Number(rb.dataset.version));
+    }
+  });
+  if (dlgRestore) {
+    dlgRestore.addEventListener('click', function () {
+      if (activeVer !== null) doRestore(activeVer);
+    });
+  }
+  if (dlgClose && dlg) {
+    dlgClose.addEventListener('click', function () {
+      if (typeof dlg.close === 'function') dlg.close();
+      else dlg.removeAttribute('open');
+    });
+  }
+})();
+</script>"""
+
+
 async def memory_view(request: Request):
     if not authed(request):
         return RedirectResponse("/login", 303)
@@ -1525,16 +2080,77 @@ async def memory_view(request: Request):
     try:
         m = STORE.read(ns, name)
         hist = STORE.history(ns, name)
+        backs = STORE.backlinks(ns, name)
     except Exception as e:
         return _err(str(e), "/memories")
 
     saved = request.query_params.get("saved") == "1"
     note = f"<p class=ok>{esc(t('Saved.'))}</p>" if saved else ""
 
-    hrows = "".join(
-        f"<tr><td>{esc(local_time(h['ts']))}</td><td>{esc(h['action'])}</td><td>{esc(h['agent'])}</td>"
-        f"<td class=muted>{esc(h.get('note', ''))}</td></tr>"
-        for h in reversed(hist))
+    indexed_hist = []
+    ver_counter = 0
+    for h in hist:
+        if h.get("content") is not None:
+            indexed_hist.append((ver_counter, h))
+            ver_counter += 1
+        else:
+            indexed_hist.append((None, h))
+    latest_ver = ver_counter - 1
+
+    hrows = []
+    for ver_idx, h in reversed(indexed_hist):
+        if ver_idx is None:
+            actions = ""
+        else:
+            is_latest = "1" if ver_idx == latest_ver else "0"
+            actions = (
+                f"<button type=button class='ghost ver-preview'"
+                f" data-version='{ver_idx}' data-latest='{is_latest}'>"
+                f"{esc(t('Preview'))}</button>"
+            )
+            if ver_idx < latest_ver:
+                actions += (
+                    f"<button type=button class='ghost ver-restore'"
+                    f" data-version='{ver_idx}'>{esc(t('Restore'))}</button>"
+                )
+        hrows.append(
+            f"<tr><td>{esc(local_time(h['ts']))}</td><td>{esc(h['action'])}</td>"
+            f"<td>{esc(h['agent'])}</td><td class=muted>{esc(h.get('note', ''))}</td>"
+            f"<td style='white-space:nowrap'>{actions}</td></tr>"
+        )
+    hrows_html = "".join(hrows)
+
+    if backs:
+        bl_items = "".join(
+            f"<li><a href='/memory?ns={quote_plus(b['namespace'])}&name={quote_plus(b['name'])}'>"
+            f"<span class=muted>{esc(b['namespace'])}/</span>{esc(b['name'])}</a>"
+            + (f" <span class=muted>— {esc(b['description'])}</span>" if b.get("description") else "")
+            + "</li>"
+            for b in backs)
+        backlinks_html = f"<ul class=backlinks>{bl_items}</ul>"
+    else:
+        backlinks_html = f"<p class=muted>{esc(t('No other records link here yet.'))}</p>"
+
+    all_recs = STORE.list()
+    meta_json = json.dumps({
+        "ns": m["namespace"],
+        "name": m["name"],
+        "csrf": csrf(request),
+        "records": [
+            {"ns": r["namespace"], "name": r["name"], "desc": (r.get("description") or "")[:120]}
+            for r in all_recs
+        ],
+        "placeholders": sorted(links.LINK_PLACEHOLDERS),
+        "i18n": {
+            "brokenLink": t("Broken link: target record does not exist"),
+            "noMatch": t("No matching records"),
+            "confirmRestore": t("Restore version #{n}? Current content will stay in history."),
+            "version": t("Version"),
+            "changes": t("Changes"),
+            "loadFail": t("Failed to load version."),
+            "restoreFail": t("Failed to restore version."),
+        },
+    }, ensure_ascii=False).replace("</", "<\\/")
 
     known = STORE.known_tags()
     current = m.get("tags") or []
@@ -1582,8 +2198,29 @@ async def memory_view(request: Request):
                       'Only you can change it — no agent can grant itself access.'))}</p>
 </fieldset>
 
-<p><label>{esc(t('content'))} <small>{esc(t('(markdown)'))}</small><br>
-<textarea name=content class=editor rows=24>{esc(m['content'])}</textarea></label></p>
+<div><label for=mem-content>{esc(t('content'))} <small>{esc(t('(markdown)'))}</small></label>
+<div class=edbar>
+  <div class=edgroup>
+    <button type=button class='ghost edtool' data-act=bold title='Bold'><strong>B</strong></button>
+    <button type=button class='ghost edtool' data-act=italic title='Italic'><em>I</em></button>
+    <button type=button class='ghost edtool' data-act=h2 title='Heading 2'>H2</button>
+    <button type=button class='ghost edtool' data-act=code title='Code'>&lt;/&gt;</button>
+    <button type=button class='ghost edtool' data-act=list title='List'>•</button>
+    <button type=button class='ghost edtool' data-act=link title='{esc(t('Insert wiki-link'))}'>[[Link]]</button>
+  </div>
+  <div class=edgroup>
+    <button type=button class='ghost edmode active' data-mode=edit>{esc(t('Edit'))}</button>
+    <button type=button class='ghost edmode' data-mode=split>{esc(t('Split'))}</button>
+    <button type=button class='ghost edmode' data-mode=preview>{esc(t('Preview'))}</button>
+  </div>
+</div>
+<div class='edwrap mode-edit' id=edwrap>
+  <div class=edpane>
+    <textarea name=content id=mem-content class=editor rows=24>{esc(m['content'])}</textarea>
+    <div id=wiki-ac class=acbox hidden role=listbox></div>
+  </div>
+  <div id=mem-preview class=mdpreview aria-live=polite></div>
+</div></div>
 
 <p><button type=submit>{esc(t('Save changes'))}</button>
 &nbsp;<a href="/memories?ns={quote_plus(ns)}">{esc(t('back'))}</a></p>
@@ -1591,8 +2228,25 @@ async def memory_view(request: Request):
 
 {_attachments_panel(request, ns, name)}
 
+<section class=card id=backlinks>
+<h3>{esc(t('Backlinks'))} ({len(backs)})</h3>
+{backlinks_html}
+</section>
+
 <h3>{esc(t('History'))} ({len(hist)})</h3>
-<table><tr><th>{esc(t('when'))}</th><th>{esc(t('action'))}</th><th>{esc(t('who'))}</th><th>{esc(t('why'))}</th></tr>{hrows}</table>
+<table><tr><th>{esc(t('when'))}</th><th>{esc(t('action'))}</th><th>{esc(t('who'))}</th><th>{esc(t('why'))}</th><th>{esc(t('Actions'))}</th></tr>{hrows_html}</table>
+
+<dialog id=ver-dialog>
+  <h3 id=ver-title></h3>
+  <p class=muted id=ver-meta></p>
+  <pre id=ver-content></pre>
+  <div class=actions>
+    <button type=button class=primary id=ver-restore-btn>{esc(t('Restore this version'))}</button>
+    <button type=button id=ver-close-btn>{esc(t('Close'))}</button>
+  </div>
+</dialog>
+<script type="application/json" id="mem-meta">{meta_json}</script>
+{MEMORY_EDITOR_JS}
 """
     return layout(f"{ns}/{name}", body)
 
