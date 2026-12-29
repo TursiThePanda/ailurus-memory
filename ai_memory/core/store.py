@@ -1262,11 +1262,13 @@ class SecureStore:
                           _share=p.get("share"), reminder=p.get("reminder"),
                           _trusted=True, _only_new=True)
 
-    def revert(self, namespace: str, name: str, version: int, *, agent: str) -> dict:
+    def revert(self, namespace: str, name: str, version: int, *, agent: str,
+               _trusted: bool = False, _viewer: str | None = None) -> dict:
+        rec_viewer = None if _trusted else agent
         with self._lock:
             lives = self._lives(namespace, self._idx(namespace, name))
             versions = [(life, p) for life in lives
-                        if life["gov"] is None or self.can_record(agent, life["gov"])
+                        if life["gov"] is None or self.can_record(rec_viewer, life["gov"])
                         for _, _, _, _, p in life["rows"] if p.get("content") is not None]
         if not versions:
             raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
@@ -1287,7 +1289,8 @@ class SecureStore:
                           # tag may be the very one that was deleted
                           new_tags=t.get("tags"),
                           _author=t.get("author"), _created=t.get("created"),
-                          _share=share, reminder=t.get("reminder"))
+                          _share=share, reminder=t.get("reminder"),
+                          _trusted=_trusted, _viewer=_viewer)
 
     # ---------- auth (agents / keys / permissions) ----------
     def _agent_rec(self, name: str):
@@ -1572,6 +1575,105 @@ class SecureStore:
                   agent: str | None = None) -> list[dict]:
         """Records linking TO ``namespace/name``, filtered by both ACL layers."""
         return self._neighbors(namespace, name, outgoing=False, agent=agent)
+
+    def graph(self, *, tag: str | None = None, focus_ns: str | None = None,
+              focus_name: str | None = None, depth: int = 1,
+              agent: str | None = None) -> dict:
+        """Return wiki-link graph nodes and edges filtered by both ACL layers.
+
+        Supports optional hierarchical tag prefix filtering (``tag`` matches ``tag``
+        or ``tag/...``) and optional local undirected BFS neighborhood around
+        ``(focus_ns, focus_name)`` up to ``depth`` hops (capped at 5). Hidden nodes
+        are excluded before traversal, so BFS never leaks paths through restricted
+        records.
+        """
+        from collections import deque
+
+        focus_mode = focus_ns is not None or focus_name is not None
+        if focus_mode and not (focus_ns and focus_name):
+            raise ValueError("both focus_ns and focus_name are required")
+        if depth < 0:
+            raise ValueError("depth must be >= 0")
+        depth = min(depth, 5)
+
+        with self._lock:
+            records = self._visible_records_unlocked(agent)
+            rec_by_idx: dict[tuple[str, str], dict] = {}
+            key_by_pair: dict[tuple[str, str], tuple[str, str]] = {}
+            id_by_idx: dict[tuple[str, str], str] = {}
+            for ns, idx, p in records:
+                k = (ns, idx)
+                rec_by_idx[k] = p
+                key_by_pair[(ns, p["name"])] = k
+                id_by_idx[k] = f"{ns}/{p['name']}"
+
+            raw_edges = self.db.execute(
+                "SELECT source_namespace, source_name_idx, target_namespace,"
+                "       target_name_idx, relation_type"
+                " FROM memory_links").fetchall()
+
+        visible_edges: list[tuple[tuple[str, str], tuple[str, str], str]] = []
+        adj: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        for s_ns, s_idx, t_ns, t_idx, rel in raw_edges:
+            sk = (s_ns, s_idx)
+            tk = (t_ns, t_idx)
+            if sk not in rec_by_idx or tk not in rec_by_idx:
+                continue
+            visible_edges.append((sk, tk, rel))
+            adj.setdefault(sk, set()).add(tk)
+            adj.setdefault(tk, set()).add(sk)
+
+        visited: dict[tuple[str, str], int] = {}
+        if focus_mode:
+            f_ns, f_name = _safe(focus_ns or ""), _safe(focus_name or "")
+            start = key_by_pair.get((f_ns, f_name))
+            if start is None:
+                raise FileNotFoundError(f"memory does not exist: {focus_ns}/{focus_name}")
+            visited[start] = 0
+            q = deque([(start, 0)])
+            while q:
+                cur, dist = q.popleft()
+                if dist >= depth:
+                    continue
+                for nxt in adj.get(cur, ()):
+                    if nxt not in visited:
+                        visited[nxt] = dist + 1
+                        q.append((nxt, dist + 1))
+            active = set(visited)
+        else:
+            active = set(rec_by_idx)
+
+        prefix = (tag or "").strip().lstrip("#")
+        if prefix:
+            sub = prefix + "/"
+            active = {
+                k for k in active
+                if any(tg == prefix or tg.startswith(sub)
+                       for tg in (rec_by_idx[k].get("tags") or []))
+            }
+
+        nodes = [
+            {
+                "id": id_by_idx[k],
+                "namespace": k[0],
+                "name": rec_by_idx[k]["name"],
+                "label": rec_by_idx[k]["name"],
+                "description": rec_by_idx[k].get("description", ""),
+                "tags": rec_by_idx[k].get("tags") or [],
+                **({"distance": visited[k]} if focus_mode else {}),
+            }
+            for k in sorted(active, key=lambda k: (k[0], rec_by_idx[k]["name"]))
+        ]
+        active_edges = sorted(
+            (id_by_idx[sk], id_by_idx[tk], rel)
+            for sk, tk, rel in visible_edges
+            if sk in active and tk in active
+        )
+        links_out = [
+            {"source": src, "target": dst, "type": rel}
+            for src, dst, rel in active_edges
+        ]
+        return {"nodes": nodes, "links": links_out}
 
     def _can_unlocked(self, agent: str | None, namespace: str, need: str) -> bool:
         if agent is None:

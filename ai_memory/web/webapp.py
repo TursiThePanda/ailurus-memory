@@ -32,8 +32,8 @@ from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import HTTPConnection, Request
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import (FileResponse, HTMLResponse, RedirectResponse,
-                                 Response)
+from starlette.responses import (FileResponse, HTMLResponse, JSONResponse,
+                                 RedirectResponse, Response)
 from starlette.routing import Route
 
 from ai_memory.features import backup
@@ -49,13 +49,14 @@ from ai_memory.features import clock
 from ai_memory.features import lint
 from ai_memory.features import namespaces
 from ai_memory.features import reminders
+from ai_memory.features import timeline
 from ai_memory.features.sections import FULL_READ_LIMIT
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.server import netconf
 from ai_memory.web.i18n import DEFAULT_LANG, LANGS, get_lang, set_lang, t
 from ai_memory.core import paths
-from ai_memory.core.store import PERMS, SecureStore, slugify
+from ai_memory.core.store import PERMS, SecureStore, _safe, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -2739,6 +2740,189 @@ async def save_agent_instructions(request: Request):
     return RedirectResponse("/instructions", 303)
 
 
+# ---------- JSON API (graph + version history) ----------
+def _api_auth(request: Request) -> tuple[str | None, bool, JSONResponse | None]:
+    """Authenticate an ``/api/*`` request.
+
+    Returns ``(agent, is_cookie_session, error_response)``. A Bearer token resolves to
+    an agent subject to both ACL layers; an admin web session runs as the owner
+    (``agent=None``) and requires CSRF verification on POST requests.
+    """
+    authz = request.headers.get("authorization", "")
+    if authz[:7].lower() == "bearer ":
+        key = authz[7:].strip()
+        agent = STORE.verify_key(key) if key else None
+        if not agent:
+            return None, False, JSONResponse({"error": "Invalid API key."}, status_code=401)
+        return agent, False, None
+    if authed(request):
+        return None, True, None
+    return None, False, JSONResponse({"error": "Authentication required."}, status_code=401)
+
+
+def _check_api_csrf(request: Request, body_csrf: str) -> bool:
+    tok = request.session.get("csrf", "")
+    sent = request.headers.get("x-csrf-token", "") or body_csrf
+    return bool(tok) and secrets.compare_digest(sent, tok)
+
+
+def _content_versions(ns: str, name: str, agent: str | None) -> list[dict]:
+    """Content-bearing history entries whose indices match ``SecureStore.revert()``."""
+    return [h for h in STORE.history(ns, name, agent=agent) if h.get("content") is not None]
+
+
+def _parse_int(value) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        return int(s)
+    except ValueError:
+        return None
+
+
+async def api_graph(request: Request):
+    agent, _cookie, err = _api_auth(request)
+    if err is not None:
+        return err
+    q = request.query_params
+    tag = q.get("tag", "").strip() or None
+    focus_ns = q.get("focus_ns", "").strip() or None
+    focus_name = q.get("focus_name", "").strip() or None
+    if (focus_ns is None) != (focus_name is None):
+        return JSONResponse(
+            {"error": "Both focus_ns and focus_name are required."}, status_code=400)
+    depth = 1
+    if "depth" in q and q.get("depth", "").strip() != "":
+        parsed = _parse_int(q.get("depth"))
+        if parsed is None or parsed < 0:
+            return JSONResponse({"error": "depth must be a non-negative integer."}, status_code=400)
+        depth = parsed
+    if agent is not None and focus_ns is not None and not STORE.can(agent, focus_ns, "r"):
+        return JSONResponse({"error": "Access denied."}, status_code=403)
+    try:
+        data = STORE.graph(tag=tag, focus_ns=focus_ns, focus_name=focus_name,
+                           depth=depth, agent=agent)
+    except FileNotFoundError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return JSONResponse(data)
+
+
+async def api_memory_versions(request: Request):
+    agent, _cookie, err = _api_auth(request)
+    if err is not None:
+        return err
+    ns = request.query_params.get("ns", "").strip()
+    name = request.query_params.get("name", "").strip()
+    if not ns or not name:
+        return JSONResponse({"error": "Both ns and name are required."}, status_code=400)
+    if agent is not None and not STORE.can(agent, ns, "r"):
+        return JSONResponse({"error": "Access denied."}, status_code=403)
+    try:
+        versions = _content_versions(ns, name, agent)
+        norm_ns, norm_name = _safe(ns), _safe(name)
+    except FileNotFoundError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if not versions:
+        return JSONResponse({"error": f"memory does not exist: {ns}/{name}"}, status_code=404)
+    out = []
+    for i, cur in enumerate(versions):
+        changed, chars = timeline.diff(versions[i - 1] if i > 0 else None, cur)
+        out.append({
+            "version": i,
+            "ts": cur["ts"],
+            "action": cur["action"],
+            "agent": cur["agent"],
+            "description": cur.get("description", ""),
+            "note": cur.get("note", ""),
+            "changed": changed,
+            "chars": chars,
+        })
+    return JSONResponse({"namespace": norm_ns, "name": norm_name, "versions": out})
+
+
+async def api_memory_version(request: Request):
+    agent, _cookie, err = _api_auth(request)
+    if err is not None:
+        return err
+    ns = request.query_params.get("ns", "").strip()
+    name = request.query_params.get("name", "").strip()
+    ver = _parse_int(request.query_params.get("version"))
+    if not ns or not name or ver is None:
+        return JSONResponse(
+            {"error": "ns, name, and integer version are required."}, status_code=400)
+    if agent is not None and not STORE.can(agent, ns, "r"):
+        return JSONResponse({"error": "Access denied."}, status_code=403)
+    try:
+        versions = _content_versions(ns, name, agent)
+        norm_ns, norm_name = _safe(ns), _safe(name)
+    except FileNotFoundError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if ver < 0 or ver >= len(versions):
+        return JSONResponse({"error": f"Version {ver} does not exist."}, status_code=404)
+    cur = versions[ver]
+    changed, chars = timeline.diff(versions[ver - 1] if ver > 0 else None, cur)
+    return JSONResponse({
+        "namespace": norm_ns,
+        "name": norm_name,
+        "version": ver,
+        "ts": cur["ts"],
+        "action": cur["action"],
+        "agent": cur["agent"],
+        "description": cur.get("description", ""),
+        "type": cur.get("type", "note"),
+        "tags": cur.get("tags") or [],
+        "note": cur.get("note", ""),
+        "content": cur["content"],
+        "changed": changed,
+        "chars": chars,
+    })
+
+
+async def api_memory_restore(request: Request):
+    agent, is_cookie, err = _api_auth(request)
+    if err is not None:
+        return err
+    ctype = request.headers.get("content-type", "").lower()
+    if "application/json" in ctype:
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "JSON body must be an object."}, status_code=400)
+    else:
+        payload = await request.form()
+    if is_cookie and not _check_api_csrf(request, str(payload.get("csrf") or "")):
+        return JSONResponse({"error": "CSRF token mismatch."}, status_code=403)
+    ns = str(payload.get("ns") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    ver = _parse_int(payload.get("version"))
+    if not ns or not name or ver is None:
+        return JSONResponse(
+            {"error": "ns, name, and integer version are required."}, status_code=400)
+    if ver < 0:
+        return JSONResponse({"error": f"Version {ver} does not exist."}, status_code=404)
+    if agent is not None and not STORE.can(agent, ns, "w"):
+        return JSONResponse({"error": "Access denied."}, status_code=403)
+    try:
+        rec = STORE.revert(ns, name, ver, agent=agent or "user",
+                           _trusted=(agent is None), _viewer=agent)
+    except (FileNotFoundError, IndexError) as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return JSONResponse({"restored": True, "version": ver, "record": rec})
+
+
 routes = [
     Route("/login", login, methods=["GET", "POST"]),
     Route("/logout", logout, methods=["POST"]),
@@ -2797,6 +2981,10 @@ routes = [
     Route("/settings/restore", restore_upload, methods=["POST"]),
     Route("/settings/restore/apply", restore_apply, methods=["POST"]),
     Route("/settings/restore/cancel", restore_cancel, methods=["POST"]),
+    Route("/api/graph", api_graph),
+    Route("/api/memory/versions", api_memory_versions),
+    Route("/api/memory/version", api_memory_version),
+    Route("/api/memory/restore", api_memory_restore, methods=["POST"]),
 ]
 
 # Behind TLS (our own, or a trusted proxy's) the session cookie must never travel over
