@@ -1,5 +1,7 @@
 # <img src="ai_memory/assets/ailurus.svg" alt="" width="56" align="absmiddle"> Ailurus Memory
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tursithepanda-ailurus-memory-649ee820/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tursithepanda-ailurus-memory-649ee820)
+
 A shared, encrypted memory for your AI agents. Claude Code, LM Studio, Gemini CLI and anything else that speaks MCP read and write the same notes, each agent with its own key and its own permissions, and you can see and edit all of it in an admin web. It runs on your own machine or server, as one process with one encrypted file.
 
 I design Ailurus Memory, decide what goes into it and test it. An AI (Claude) writes the code.
