@@ -31,6 +31,8 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, '..'))
 # Shipped where the code looks for them: ai_memory/assets next to the package.
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
          for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg', 'graph.js')]
+# The licence travels with the program.
+DATAS += [(os.path.join(ROOT, f), '.') for f in ('LICENSE', 'NOTICE.md')]
 HIDDEN = [
     # reached only by the frozen binary re-invoking itself
     'ai_memory.server.app', 'ai_memory.server.server', 'ai_memory.server.tls',

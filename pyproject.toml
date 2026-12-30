@@ -10,7 +10,7 @@ dynamic = ["version"]
 description = "Shared, versioned memory for multiple AI agents over MCP (encrypted SQLite store)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "PolyForm-Noncommercial-1.0.0" }
+license = { text = "GPL-3.0-or-later" }
 authors = [{ name = "David Urban" }]
 dependencies = [
     "mcp>=2.1,<3",

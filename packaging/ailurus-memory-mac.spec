@@ -23,6 +23,8 @@ BUNDLE_ID = 'io.github.tursithepanda.ailurus-memory'
 
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
          for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg', 'graph.js')]
+# The licence travels with the program.
+DATAS += [(os.path.join(ROOT, f), '.') for f in ('LICENSE', 'NOTICE.md')]
 DATAS += [(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar', f),
            os.path.join('ai_memory', 'assets', 'menubar'))
           for f in sorted(os.listdir(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar')))]

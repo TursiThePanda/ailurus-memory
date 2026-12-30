@@ -11,6 +11,11 @@ private repository; their entries are summaries of its history.
   Choose the language in the header. The new translations were made with AI and no native
   speaker has checked them yet; corrections are welcome in Issues.
 
+### Changed
+- **Ailurus Memory is now free software under the GNU General Public License, version 3 or
+  later.** Commercial use no longer needs a permission. Versions up to 1.11.0 stay under
+  PolyForm Noncommercial 1.0.0. The licences of bundled software are listed in `NOTICE.md`.
+
 ### Fixed
 - The graph no longer shrinks into a small clump in the middle after it opens. It fills the
   space, and the names of records do not cover each other.

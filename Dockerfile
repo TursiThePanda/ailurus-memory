@@ -49,7 +49,7 @@ COPY docker/requirements.lock /tmp/requirements.lock
 RUN pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/requirements.lock
 # The sources, by name: tests, docs and packaging files for other platforms stay out.
 # pyproject needs README.md (readme=) to build; the version comes from the package.
-COPY pyproject.toml README.md LICENSE /app/
+COPY pyproject.toml README.md LICENSE NOTICE.md /app/
 COPY ai_memory/ /app/ai_memory/
 COPY docker/healthcheck.py /app/docker/healthcheck.py
 # EDITABLE on purpose: the code finds its assets (the admin web's SVG, the icons)
@@ -75,7 +75,7 @@ LABEL org.opencontainers.image.title="Ailurus Memory" \
       org.opencontainers.image.source="https://github.com/TursiThePanda/ailurus-memory" \
       org.opencontainers.image.url="https://github.com/TursiThePanda/ailurus-memory" \
       org.opencontainers.image.documentation="https://github.com/TursiThePanda/ailurus-memory/blob/master/docs/install/docker.md" \
-      org.opencontainers.image.licenses="LicenseRef-PolyForm-Noncommercial-1.0.0" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.authors="David Urban" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \

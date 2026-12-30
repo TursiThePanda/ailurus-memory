@@ -14,4 +14,4 @@ Ailurus Memory: first launch
 3. Ailurus Memory lives in the menu bar. Its menu has "Check for Updates...".
 
 Help and source: https://github.com/TursiThePanda/ailurus-memory
-Licence: PolyForm Noncommercial 1.0.0
+Licence: GNU General Public License, version 3 or later
