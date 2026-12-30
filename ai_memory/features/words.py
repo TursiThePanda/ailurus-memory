@@ -236,7 +236,22 @@ def excerpt(content: str, query: str, chars: int) -> dict | None:
         value = sum(worth[t] for t, n in held.items() if n)
         if value > best_worth:
             best_worth, best = value, places[left][0]
-    return {**sections.at(content, best), "text": cut(content, best, chars)}
+    return place(content, best, chars)
+
+
+def place(content: str, pos: int, chars: int) -> dict:
+    """{"section", "text"} around a position. The text stays inside the section and leaves
+    out its heading, which is already there as `section`."""
+    for title, start, end in sections.spans(content):
+        if start <= pos < end:
+            if title:
+                body = content.find("\n", start, end) + 1
+                if body and content[body:end].strip():
+                    start = body
+            pos = max(pos, start)
+            return {**({"section": title} if title else {}),
+                    "text": cut(content[start:end].rstrip(), pos - start, chars)}
+    return {"text": cut(content, pos, chars)}
 
 
 def cut(content: str, pos: int, chars: int) -> str:

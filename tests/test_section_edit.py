@@ -68,9 +68,14 @@ check("a part that fits several: refused",
 
 same = "## A\none\n\n## A\ntwo\n"
 check("two sections with one heading: refused", "fits 2" in refused(sections.replace, same, "A", "x"))
-check("a place in the text knows its section",
-      sections.at(DOC, DOC.index("Kept"))["section"] == "Status"
-      and sections.at(DOC, 0) == {})
+from ai_memory.features import words  # noqa: E402
+kept = words.place(DOC, DOC.index("Kept"), 200)
+check("a place in the text knows its section and stays inside it",
+      kept == {"section": "Status", "text": "…Kept inside."})
+check("the heading is not repeated in the text",
+      words.place(DOC, DOC.index("## Log"), 200) == {"section": "Log", "text": "- first"})
+check("above the first heading there is no section",
+      words.place(DOC, 0, 200) == {"text": "Status: fine."})
 titled = "# Title\n\nIntro.\n\n## One\na\n\n## Two\nb\n"
 check("a single title above does not get in the way",
       sections.replace(titled, "One", "c") == titled.replace("\na\n", "\nc\n"))

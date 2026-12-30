@@ -75,14 +75,6 @@ def spans(content: str) -> list[tuple[str, int, int]]:
     return [tuple(x) for x in head + out]
 
 
-def at(content: str, pos: int) -> dict:
-    """{"section": title} for a place in the record, {} above the first heading."""
-    for title, start, end in spans(content):
-        if start <= pos < end:
-            return {"section": title} if title else {}
-    return {}
-
-
 def find(content: str, section: str) -> tuple[str, int, int]:
     """The one section `section` names: the exact title, or else a part of it that fits
     a single section. Raises when it fits none or several, naming them."""

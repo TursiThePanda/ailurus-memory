@@ -769,7 +769,7 @@ def memory_search(query: str, namespaces: list[str] | None = None, limit: int = 
     Accents and case do not matter. An address, a path or an entity id is found as a
     whole and by words only.
 
-    `match` is the section and the text around the place: read on with
+    `match` (first five hits) is the section and the text around the place: read on with
     memory_read(section=...). `excerpt` is its length in characters, 0 = none.
     `found_by` is words, meaning or both; meaning alone can be a near miss."""
     from ai_memory.features import semantic

@@ -954,7 +954,7 @@ async def search_page(request: Request):
     hits = []
     if q:
         hits = await run_in_threadpool(partial(
-            semantic.joined, STORE, q, limit=10, excerpt=300, agent=who or None,
+            semantic.joined, STORE, q, limit=10, excerpt=300, places=10, agent=who or None,
             readable=(lambda ns: STORE.can(who, ns, "r")) if who else None))
     why = {"words": t("found by words"), "meaning": t("found by meaning"),
            "both": t("found by words and meaning")}

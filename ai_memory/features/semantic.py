@@ -340,24 +340,30 @@ def _place(store, key: tuple[str, str], piece: int | None, hashes: list[str] | N
     # a record changed a moment ago can have other pieces than its vectors
     if piece is None or piece >= len(found) or _hash(found[piece][1]) != hashes[piece]:
         return None
-    pos = found[piece][0]
-    return {**sections.at(rec["content"], pos), "text": words.cut(rec["content"], pos, chars)}
+    return words.place(rec["content"], found[piece][0], chars)
 
 
 def joined(store, query: str, *, limit: int = 10, namespaces: list[str] | None = None,
            type: str | None = None, tags: list[str] | None = None,
-           agent: str | None = None, readable=None, excerpt: int = 0) -> list[dict]:
+           agent: str | None = None, readable=None, excerpt: int = 0,
+           places: int = 5) -> list[dict]:
     """Word search and meaning search as one list, in the shape of `store.search()`.
 
     Each list gives a record points for its place in it (reciprocal rank fusion), because
     the scores of the two have nothing in common. `found_by` says which one found it.
+    Only the first `places` hits get an excerpt: it makes a hit half as long again, and
+    the lower ones are rarely the answer.
     Words only when the model is missing, when the query is a single word, or when it
     holds an exact string (an address, a path, an entity id): meaning adds only noise there.
     """
     kw = dict(namespaces=namespaces, type=type, tags=tags, agent=agent, readable=readable)
     if len(words.terms_of(query)) < 2 or words.has_exact(query) or not embed.is_ready():
-        return [{**h, "found_by": "words"}
-                for h in store.search(query, limit=limit, excerpt=excerpt, **kw)]
+        out = [{**h, "found_by": "words"} for h in store.search(query, limit=limit, **kw)]
+        for h in out[:places] if excerpt else ():
+            match = store.excerpt(h["namespace"], h["name"], query, excerpt)
+            if match:
+                h["match"] = match
+        return out
     depth = max(JOIN_DEPTH, limit)
     known = store.matching(**kw)
     by_words = store.search(query, limit=depth, **kw)
@@ -375,7 +381,7 @@ def joined(store, query: str, *, limit: int = 10, namespaces: list[str] | None =
             continue
         hit = {**known[key], "score": round(points[key] * 100, 2),
                "found_by": ("both" if key in meant else "words") if key in worded else "meaning"}
-        if excerpt:
+        if excerpt and len(out) < places:
             match = store.excerpt(*key, query, excerpt) if key in worded else None
             if not match and key in meant:
                 match = meant[key](excerpt)

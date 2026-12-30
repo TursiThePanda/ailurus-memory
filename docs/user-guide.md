@@ -265,7 +265,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 |---|---|
 | `memory_read` | Read one memory, with metadata and provenance. |
 | `memory_list` | List memory summaries (without the body). Optionally filter by type and tags (all given tags must match). You only see namespaces you may read. |
-| `memory_search` | Search by words and, where the meaning model is installed, by meaning too, optionally narrowed to namespaces, a type and tags. Each hit shows the section and the text around the place. |
+| `memory_search` | Search by words and, where the meaning model is installed, by meaning too, optionally narrowed to namespaces, a type and tags. The first five hits show the section and the text around the place. |
 | `memory_semantic_search` | Search by MEANING only, with a threshold. `memory_search` already includes it. |
 | `memory_similar` | Records covering ground similar to this one, by meaning rather than words. |
 | `memory_tags` | Existing tags with a record count. Look here BEFORE inventing a new one — a new tag can only be created after the user approves it (the new_tags … |

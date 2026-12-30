@@ -15,8 +15,8 @@ private repository; their entries are summaries of its history.
   back to change one paragraph.
 - `memory_read` returns `rev`, a short mark of the text. Passed back as `if_rev`, it stops an
   update from overwriting what somebody else changed in the meantime.
-- Every search hit says where in the record it was found: the section and the text around the
-  place (`match`; `excerpt` sets its length).
+- The first five search hits say where in the record they were found: the section and the text
+  around the place (`match`; `excerpt` sets its length, 0 turns it off).
 - `memory_read(section=..., brief=true)` leaves out the list of headings and the text above the
   first one, for the second and later sections of the same record.
 - **Try a search** in the admin web shows what an agent finds for a question, in what order and
@@ -36,7 +36,6 @@ private repository; their entries are summaries of its history.
   found by their beginning as before.
 - `memory_search` joins both searches when the meaning model is installed. `found_by` in a hit
   says which one found it. `score` has a different scale than before.
-- The descriptions of the tools are shorter, although they describe more.
 
 ### Fixed
 - Search by meaning used the old text of a record after `memory_edit`, `memory_revert` and

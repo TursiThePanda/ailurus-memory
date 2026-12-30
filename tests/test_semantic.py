@@ -274,6 +274,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("an exact string is looked up by words only",
           [(h["name"], h["found_by"]) for h in server.memory_search("gate 10.0.0.7")]
           == [("gate", "words")])
+    for i in range(7):
+        st.write(content=f"Pumpkin number {i} grows.", description="d", agent="claude",
+                 namespace="shared", name=f"pumpkin-{i}")
+    many = server.memory_search("pumpkin")
+    check("only the first five hits carry an excerpt",
+          len(many) == 7 and ["match" in h for h in many] == [True] * 5 + [False] * 2)
+    for i in range(7):
+        st.delete("shared", f"pumpkin-{i}", agent="user", _trusted=True)
     check("filters hold for both",
           {h["name"] for h in server.memory_search("watering vegetables in summer gate",
                                                    type="reference")} <= {"gate"})
