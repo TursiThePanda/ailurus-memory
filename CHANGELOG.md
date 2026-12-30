@@ -4,16 +4,27 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
-## [Unreleased]
+## [1.11.0] — 2026-12-30
 
 ### Added
-- Shared `[[wiki-link]]` parser and `Resolver` (`ai_memory/features/links.py`) supporting aliases (`[[target|label]]`), ignoring code blocks and prose placeholders, and reporting ambiguous bare links separately in `lint.py`.
-- On-read, ACL-filtered wiki-link graph and backlink API: `SecureStore.outgoing_links()`, `SecureStore.backlinks()`, `SecureStore.graph()`, and MCP tools `get_backlinks` and `get_graph_neighborhood` (now 23 MCP tools). Nothing extra is stored in clear text on disk.
-- Admin web JSON endpoints (`GET /api/graph`, `GET /api/memory/versions`, `GET /api/memory/version`, `POST /api/memory/restore`), restricted to the authenticated owner session (with CSRF protection on POST).
-- Admin web editor enhancements (zero CDN, zero Node.js build): Markdown toolbar with Edit/Split/Preview modes and clickable `[[wiki-links]]`, `[[` autocomplete, hierarchical tag folder tree with prefix filtering on `/memories`, backlinks card, version preview/restore dialog, and interactive local Canvas knowledge graph at `/graph` and inside `/memory` (packaged in both `ai-memory.spec` and `ailurus-memory-mac.spec`).
+- **Records link to each other in the admin web.** `[[name]]`, `[[namespace/name]]` and
+  `[[name|other text]]` in a record are clickable, and every record lists the records that
+  link to it.
+- **A graph of the records and their links** (Memory, Graph), and a small one on the page of
+  each record.
+- **A better editor:** a toolbar, a preview beside the text, and suggestions of record names
+  after typing `[[`.
+- An older version of a record can be looked at before it is restored.
+- Tags with a slash (`home/network`) are shown as folders beside the list of records.
+- Two MCP tools, 23 in total: `get_backlinks` (what links to a record) and
+  `get_graph_neighborhood` (what is around it). They show only records the agent may read.
+- Upkeep reports a link that fits records in several namespaces, apart from links that lead
+  nowhere.
+
+Links are worked out when they are needed; nothing about them is stored in clear text.
 
 ### Changed
-- Container: filelock 4.3.0 and opentelemetry-api 1.45.2, which fix published
+- Container: `filelock` 4.3.0 and `opentelemetry-api` 1.45.2, which fix published
   vulnerabilities.
 
 ### Security
