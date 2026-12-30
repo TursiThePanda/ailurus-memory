@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 license = { text = "GPL-3.0-or-later" }
 authors = [{ name = "David Urban" }]
 dependencies = [
-    "mcp>=2.1,<3",
+    "mcp[skills]>=2.4,<3",
     "cryptography>=42",
     "itsdangerous>=2.0",
     "platformdirs>=4",
@@ -65,4 +65,4 @@ version = { attr = "ai_memory.core.version.__version__" }
 include = ["ai_memory*"]
 
 [tool.setuptools.package-data]
-ai_memory = ["assets/*"]
+ai_memory = ["assets/*", "skills/*/*"]

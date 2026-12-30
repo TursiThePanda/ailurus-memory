@@ -34,6 +34,7 @@ from ai_memory.features import lint
 from ai_memory.server import netconf
 from ai_memory.features import reminders
 from ai_memory.features import sections
+from ai_memory.features import skill
 from ai_memory.features import timeline
 from ai_memory.features import updates
 from ai_memory.features import upkeep
@@ -76,7 +77,8 @@ class _Server(MCPServer):
         return [t for t in await super().list_tools() if t.name not in LEGACY]
 
 
-mcp = _Server("ai-memory", version=__version__, instructions=INSTRUCTIONS)
+mcp = _Server("ai-memory", version=__version__, instructions=INSTRUCTIONS,
+              **skill.extensions())
 
 
 # memory_attachment_get writes a file and memory_lint can record a decision: not here

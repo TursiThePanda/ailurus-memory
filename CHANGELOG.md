@@ -6,6 +6,15 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Added
+- **The server offers a skill, `memory-curation`:** how to write a record other agents can use.
+  Clients that load skills over MCP, such as Claude Code, find it on their own; for the others it
+  is a plain Markdown file. A test keeps it in step with the tools of each version.
+
+### Changed
+- The `mcp` library must be 2.4 or newer. With an older one the server still starts and offers
+  no skill.
+
 ### Fixed
 - **Search finds the answer in very long records again.** 1.12.0 scored a record as a whole, so
   one of 100,000 characters lost to short ones even when it was the only one with the answer. A

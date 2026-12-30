@@ -73,6 +73,7 @@ Each AI tool remembers things its own way, and none of them share:
 - The text that tells agents how to use the memory: what to store, where, and that a record is data, not an order to follow
 - Starts as a built-in default that follows new releases, until you save your own
 - A preview shows exactly what one chosen agent receives
+- A skill on writing good records, which the server offers by itself to clients that load skills over MCP, such as Claude Code. For the others it is a [Markdown file](ai_memory/skills/memory-curation/SKILL.md)
 - One record can be named as the place a new agent reads first, to set itself up
 
 ![The AI instructions page with the text every agent receives when it connects](docs/screenshots/ai-instructions.png)

@@ -7,7 +7,8 @@
 # install pulled 2.x and did not start at all -- a breakage invisible to the author and
 # fatal to the first new user. Any "can somebody else install this" work starts with a
 # from-scratch install.
-mcp>=2.1,<3
+# 2.4 brought the Skills extension (features/skill.py); its extra adds pyyaml.
+mcp[skills]>=2.4,<3
 cryptography>=42
 itsdangerous>=2.0
 

@@ -98,6 +98,8 @@ def main():
         for asset in ("ai-memory-64.png", "ai-memory.svg", "graph.js"):
             check(f"{spec_name} ships {asset}", f"'{asset}'" in spec)
             check(f"...and {asset} exists to be shipped", (HERE / "ai_memory" / "assets" / asset).exists())
+        check(f"{spec_name} ships the skill and what serves it",
+              "'SKILL.md'" in spec and "'mcp.extensions.skills.server', 'yaml'" in spec)
         check(f"{spec_name} includes ai_memory.features.links", "'ai_memory.features.links'" in spec)
     spec = (HERE / "packaging" / "ai-memory.spec").read_text(encoding="utf-8")
     # Everything the frozen binary reaches only by re-invoking itself or importing lazily.

@@ -23,6 +23,9 @@ BUNDLE_ID = 'io.github.tursithepanda.ailurus-memory'
 
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
          for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg', 'graph.js')]
+# The skill the server offers to agents (features/skill.py).
+DATAS += [(os.path.join(ROOT, 'ai_memory', 'skills', 'memory-curation', 'SKILL.md'),
+           os.path.join('ai_memory', 'skills', 'memory-curation'))]
 # The licence travels with the program.
 DATAS += [(os.path.join(ROOT, f), '.') for f in ('LICENSE', 'NOTICE.md')]
 DATAS += [(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar', f),
@@ -42,6 +45,8 @@ HIDDEN = [
     'ai_memory.features.export', 'ai_memory.core.keystore', 'ai_memory.server.netconf',
     'ai_memory.features.timeline', 'ai_memory.features.reminders',
     'ai_memory.features.clock', 'ai_memory.features.links', 'tzdata',
+    # imported inside a try, and pyyaml by the library itself
+    'mcp.extensions.skills.server', 'yaml',
     'keyring.backends.macOS', 'keyring.backends.chainer', 'keyring.backends.fail',
     'ai_memory.core.version', 'ai_memory.core.launchagent',
     'uvicorn.loops.auto', 'uvicorn.protocols.http.auto',

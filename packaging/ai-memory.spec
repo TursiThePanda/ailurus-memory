@@ -31,6 +31,9 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, '..'))
 # Shipped where the code looks for them: ai_memory/assets next to the package.
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
          for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg', 'graph.js')]
+# The skill the server offers to agents (features/skill.py).
+DATAS += [(os.path.join(ROOT, 'ai_memory', 'skills', 'memory-curation', 'SKILL.md'),
+           os.path.join('ai_memory', 'skills', 'memory-curation'))]
 # The licence travels with the program.
 DATAS += [(os.path.join(ROOT, f), '.') for f in ('LICENSE', 'NOTICE.md')]
 HIDDEN = [
@@ -47,6 +50,8 @@ HIDDEN = [
     # IANA database zoneinfo loads by name at runtime; nothing imports it statically.
     'ai_memory.features.timeline', 'ai_memory.features.reminders',
     'ai_memory.features.clock', 'ai_memory.features.links', 'tzdata',
+    # imported inside a try, and pyyaml by the library itself
+    'mcp.extensions.skills.server', 'yaml',
     # keyring picks its backend at runtime, so static analysis finds none of them
     'keyring.backends.Windows', 'keyring.backends.SecretService',
     'keyring.backends.macOS', 'keyring.backends.chainer', 'keyring.backends.fail',

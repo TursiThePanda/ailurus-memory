@@ -212,6 +212,15 @@ claude mcp add ai-memory --transport http http://localhost:8080/mcp \
   "url": "http://localhost:8080/mcp?key=<the-lmstudio-local-agent-key>" } } }
 ```
 
+### The skill for writing records (since 1.13)
+The server offers agents a skill, `memory-curation`: how to write a record others can use, when to change an existing one instead, how to split a long one, and what to check afterwards. An agent opens it when it is about to write, so it costs almost nothing in other conversations.
+
+Claude Code 2.1.331 and newer finds it on its own. It appears in `/skills` as `ai-memory:memory-curation` (the first part is the name you gave the server), and Claude Code asks you before it uses a text it has not seen yet. That includes a new release of Ailurus Memory in which the skill changed. `claude -p` and the Agent SDK do not load skills from servers. Which other clients can do it is in the [client list](https://modelcontextprotocol.io/extensions/client-matrix) of the MCP project, in the column *Skills*. The extension is still marked beta there.
+
+For any other client, take the file [SKILL.md](../ai_memory/skills/memory-curation/SKILL.md). It is plain Markdown and written for any agent: copy it to where the client keeps its skills, or paste the text into the system prompt. A copy does not update itself, so take it again after an update. If you use the skill from the server, keep no copy beside it, or the agent sees both.
+
+The skill comes with the program and always fits its tools: `tests/test_skill.py` stops a release in which it names a tool or an option the server does not have.
+
 ## Admin web
 Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log in with the master passphrase; `ai-memory start` brings it up). Sessions last 8 hours at most and expire after 30 minutes idle; after 5 wrong passphrases the login is throttled. There: agent and key management, the permission matrix, and a **memory browser** (the content is decrypted only here, in the browser, never on disk). It filters by namespace, type and tag, searches by words, and every row expands to show the record's parameters. Opening a record gives an editor for its description, type, tags, content and per-record permissions, with the full history underneath; an older version can be compared with the one before it and with the present text. **Try a search** shows what an agent finds for a question, in what order and why, for all records or as one of your agents. **Deleted** lists the deleted records, shows what was in them and restores one or many at once, without their attachments. Tags can be renamed or deleted from the UI. So can whole namespaces, except `shared`: a rename takes the history, attachments and permissions along and corrects links inside the memory, and the memory is saved to a file before either change. Sign-in with your master passphrase, a session cookie, CSRF protection, dark mode, English with a switch to Czech.
 
@@ -639,6 +648,7 @@ python tests/test_index.py   # the handshake index, ACL on the index and the aud
 python tests/test_instructions.py   # editable AI instructions: defaults, limits, per-agent addendum, live change
 python tests/test_handshake_budget.py   # what a client keeps of the handshake: order, the 4,096 limit, the index
 python tests/test_updates.py        # update check: off by default, banner, agent notice, hostile answers
+python tests/test_skill.py   # the served skill: fits the tools, reaches a client over HTTP
 python tests/test_http.py    # e2e over HTTP: 401 without a key, ACL enforced
 python tests/test_web.py     # the admin web: login, permission matrix, filtering, editing, tag admin, CSRF
 ```
