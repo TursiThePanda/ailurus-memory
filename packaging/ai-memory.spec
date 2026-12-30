@@ -30,7 +30,7 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, '..'))
 # in the web UI while everything else looks fine.
 # Shipped where the code looks for them: ai_memory/assets next to the package.
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
-         for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg')]
+         for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg', 'graph.js')]
 HIDDEN = [
     # reached only by the frozen binary re-invoking itself
     'ai_memory.server.app', 'ai_memory.server.server', 'ai_memory.server.tls',
@@ -44,7 +44,7 @@ HIDDEN = [
     # 1.7.0: the timeline, reminders and the memory's own time zone. `tzdata` is the
     # IANA database zoneinfo loads by name at runtime; nothing imports it statically.
     'ai_memory.features.timeline', 'ai_memory.features.reminders',
-    'ai_memory.features.clock', 'tzdata',
+    'ai_memory.features.clock', 'ai_memory.features.links', 'tzdata',
     # keyring picks its backend at runtime, so static analysis finds none of them
     'keyring.backends.Windows', 'keyring.backends.SecretService',
     'keyring.backends.macOS', 'keyring.backends.chainer', 'keyring.backends.fail',

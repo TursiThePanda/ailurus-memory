@@ -284,6 +284,34 @@ textarea.editor{width:100%;font-family:ui-monospace,monospace;font-size:.9rem;
 .backlinks li{padding:.22rem 0;overflow-wrap:anywhere}
 #ver-dialog{width:min(48rem,calc(100% - 2rem))}
 #ver-content{max-height:55vh;overflow:auto;margin:.6rem 0}
+.cardhead{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin:0 0 .5rem}
+.cardhead h3{margin:0}
+.cardhead-tools{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;font-size:.88rem}
+.cardhead-tools button{margin:0;padding:.24rem .55rem;font-size:.82rem;border-radius:7px}
+.lg-depth.active{background:var(--accent-soft);border-color:var(--accent);color:var(--fg)}
+.graphbar{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap;margin:0 0 .8rem;
+          background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+          padding:.65rem .9rem;box-shadow:var(--shadow)}
+.graphbar button{margin:0;padding:.35rem .65rem;font-size:.88rem}
+.graphbar input[type=search],.graphbar input[type=text]{min-width:160px}
+.graphbar .gfocus{display:inline-flex;align-items:center;gap:.4rem;font-size:.88rem;
+                  background:var(--accent-soft);padding:.2rem .55rem;border-radius:8px}
+.graphbar .gspacer{flex:1}
+.graphbox{position:relative;background:var(--bg);border:1px solid var(--border);
+          border-radius:var(--radius);overflow:hidden;user-select:none}
+.graphbox-full{height:calc(100vh - 250px);min-height:460px}
+.graphbox-local{height:300px}
+.graphbox canvas{display:block;width:100%;height:100%;cursor:grab}
+.graphbox.dragging canvas{cursor:grabbing}
+.graphtip{position:absolute;pointer-events:none;z-index:12;max-width:290px;
+          background:var(--surface);border:1px solid var(--border);border-radius:8px;
+          padding:.45rem .65rem;box-shadow:var(--shadow);font-size:.82rem;line-height:1.35}
+.graphtip-title{font-weight:700;word-break:break-word}
+.graphtip-desc{color:var(--muted);margin-top:.15rem}
+.graphtip-tags{color:var(--link);margin-top:.2rem;font-size:.76rem}
+.graphempty{position:absolute;left:50%;bottom:1rem;transform:translateX(-50%);
+            background:var(--surface);border:1px solid var(--border);border-radius:8px;
+            padding:.35rem .75rem;color:var(--muted);font-size:.86rem;pointer-events:none}
 @media (max-width:860px){.memlayout,.edwrap.mode-split{grid-template-columns:1fr}}
 @media (max-width:640px){header .in{gap:.5rem}nav{order:3;width:100%}main{padding:1rem}}
 """
@@ -459,6 +487,7 @@ def cards(body: str) -> str:
 NAV = (
     ("Overview", (("/", "Overview", ()),)),
     ("Memory", (("/memories", "All records", ("/memory",)),
+                ("/graph", "Graph", ()),
                 ("/namespaces", "Namespaces", ("/namespace",)), ("/tags", "Tags", ()),
                 ("/deleted", "Deleted", ()))),
     ("Agents", (("/agents", "Agents and permissions", ()),
@@ -2228,6 +2257,24 @@ async def memory_view(request: Request):
 
 {_attachments_panel(request, ns, name)}
 
+<section class=card id=local-graph-card>
+<div class=cardhead>
+  <h3>{esc(t('Local graph'))}</h3>
+  <div class=cardhead-tools>
+    <span class=muted>{esc(t('Depth'))}:</span>
+    <button type=button class='ghost lg-depth active' data-depth=1>1</button>
+    <button type=button class='ghost lg-depth' data-depth=2>2</button>
+    <button type=button class=ghost id=lg-reset>{esc(t('Reset view'))}</button>
+    &nbsp;<a href="/graph?{_qs(focus_ns=m['namespace'], focus_name=m['name'], depth='2')}">{esc(t('Open full graph'))} →</a>
+  </div>
+</div>
+<div class='graphbox graphbox-local' id=local-graph>
+  <canvas></canvas>
+  <div class=graphtip hidden></div>
+  <div class=graphempty hidden></div>
+</div>
+</section>
+
 <section class=card id=backlinks>
 <h3>{esc(t('Backlinks'))} ({len(backs)})</h3>
 {backlinks_html}
@@ -2247,6 +2294,36 @@ async def memory_view(request: Request):
 </dialog>
 <script type="application/json" id="mem-meta">{meta_json}</script>
 {MEMORY_EDITOR_JS}
+<script src="/assets/graph.js"></script>
+<script>
+(function () {{
+  var box = document.getElementById('local-graph');
+  var metaEl = document.getElementById('mem-meta');
+  if (!box || !metaEl || !window.AilurusGraph) return;
+  var meta = JSON.parse(metaEl.textContent);
+  var base = '/api/graph?focus_ns=' + encodeURIComponent(meta.ns) +
+             '&focus_name=' + encodeURIComponent(meta.name);
+  var g = window.AilurusGraph.mount(box, {{
+    url: base + '&depth=1',
+    focusId: meta.ns + '/' + meta.name,
+    i18n: {{
+      noNeighborsText: {json.dumps(t('No linked neighbors yet.'), ensure_ascii=False)},
+      loadFail: {json.dumps(t('Failed to load graph.'), ensure_ascii=False)}
+    }}
+  }});
+  document.querySelectorAll('.lg-depth').forEach(function (btn) {{
+    btn.addEventListener('click', function () {{
+      var d = btn.dataset.depth;
+      document.querySelectorAll('.lg-depth').forEach(function (b) {{
+        b.classList.toggle('active', b === btn);
+      }});
+      g.load(base + '&depth=' + encodeURIComponent(d), meta.ns + '/' + meta.name);
+    }});
+  }});
+  var reset = document.getElementById('lg-reset');
+  if (reset) reset.addEventListener('click', function () {{ g.fitView(); }});
+}})();
+</script>
 """
     return layout(f"{ns}/{name}", body)
 
@@ -3394,6 +3471,162 @@ async def save_agent_instructions(request: Request):
     return RedirectResponse("/instructions", 303)
 
 
+# ---------- knowledge graph (PR 4) ----------
+GRAPH_JS_FILE = Path(__file__).resolve().parents[1] / "assets" / "graph.js"
+
+
+def _collect_tag_prefixes(records: list[dict]) -> list[tuple[str, int]]:
+    """Return sorted ``(tag_or_prefix, unique_record_count)`` across the whole tag tree."""
+    tree = _build_tag_tree(records)
+    out: list[tuple[str, int]] = []
+
+    def walk(children: dict, prefix: str) -> None:
+        for seg in sorted(children):
+            node = children[seg]
+            full = f"{prefix}/{seg}" if prefix else seg
+            out.append((full, len(node["records"])))
+            if node["children"]:
+                walk(node["children"], full)
+
+    walk(tree["children"], "")
+    return out
+
+
+async def asset_graph_js(request: Request):
+    if not authed(request):
+        return JSONResponse({"error": "Authentication required."}, status_code=401)
+    if not GRAPH_JS_FILE.is_file():
+        return JSONResponse({"error": "Asset not found."}, status_code=404)
+    return FileResponse(GRAPH_JS_FILE, media_type="application/javascript; charset=utf-8")
+
+
+async def graph_page(request: Request):
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    q = request.query_params
+    tag = q.get("tag", "").strip()
+    focus_ns = q.get("focus_ns", "").strip()
+    focus_name = q.get("focus_name", "").strip()
+    if not (focus_ns and focus_name):
+        focus_ns = ""
+        focus_name = ""
+    depth_raw = _parse_int(q.get("depth"))
+    depth = max(1, min(3, depth_raw if depth_raw is not None else 2))
+
+    everything = STORE.list()
+    prefixes = _collect_tag_prefixes(everything)
+    tag_opts = [f"<option value=''>{esc(t('(any)'))}</option>"]
+    known_prefix_set = {p for p, _ in prefixes}
+    if tag and tag not in known_prefix_set:
+        tag_opts.append(f"<option value='{esc(tag)}' selected>{esc(tag)}</option>")
+    for pref, cnt in prefixes:
+        sel = " selected" if pref == tag else ""
+        tag_opts.append(f"<option value='{esc(pref)}'{sel}>{esc(pref)} ({cnt})</option>")
+
+    focus_html = ""
+    if focus_ns and focus_name:
+        depth_opts = "".join(
+            f"<option value='{d}'{' selected' if d == depth else ''}>{d}</option>"
+            for d in (1, 2, 3)
+        )
+        focus_html = (
+            f"<span class=gfocus>{esc(t('Focus'))}: <strong>{esc(focus_ns)}/{esc(focus_name)}</strong>"
+            f" · {esc(t('Depth'))} <select id=graph-depth>{depth_opts}</select>"
+            f" · <a href='/graph'>{esc(t('Show all'))}</a></span>"
+        )
+
+    cfg_json = json.dumps({
+        "tag": tag,
+        "focus_ns": focus_ns,
+        "focus_name": focus_name,
+        "depth": depth,
+        "i18n": {
+            "emptyText": t("No records match this filter."),
+            "noNeighborsText": t("No linked neighbors yet."),
+            "loadFail": t("Failed to load graph."),
+        },
+    }, ensure_ascii=False).replace("</", "<\\/")
+
+    body = f"""
+<h2>{esc(t('Knowledge graph'))}</h2>
+<div class=graphbar>
+  <label>{esc(t('tag'))} <select id=graph-tag>{''.join(tag_opts)}</select></label>
+  <input id=graph-search type=search placeholder="{esc(t('Highlight…'))}" size=20>
+  {focus_html}
+  <span class=gspacer></span>
+  <span id=graph-stats class=muted></span>
+  <button type=button class=ghost id=g-zoom-in title="{esc(t('Zoom in'))}">+</button>
+  <button type=button class=ghost id=g-zoom-out title="{esc(t('Zoom out'))}">−</button>
+  <button type=button class=ghost id=g-reset>{esc(t('Reset view'))}</button>
+</div>
+<div class='graphbox graphbox-full' id=global-graph>
+  <canvas></canvas>
+  <div class=graphtip hidden></div>
+  <div class=graphempty hidden></div>
+</div>
+<p class=muted>{esc(t('Drag nodes to move, scroll to zoom, click a node to open.'))}</p>
+<script type="application/json" id="graph-cfg">{cfg_json}</script>
+<script src="/assets/graph.js"></script>
+<script>
+(function () {{
+  var box = document.getElementById('global-graph');
+  var cfgEl = document.getElementById('graph-cfg');
+  if (!box || !cfgEl || !window.AilurusGraph) return;
+  var cfg = JSON.parse(cfgEl.textContent);
+  var tagSel = document.getElementById('graph-tag');
+  var depthSel = document.getElementById('graph-depth');
+  var searchEl = document.getElementById('graph-search');
+  var statsEl = document.getElementById('graph-stats');
+
+  function buildUrl() {{
+    var params = [];
+    if (cfg.tag) params.push('tag=' + encodeURIComponent(cfg.tag));
+    if (cfg.focus_ns && cfg.focus_name) {{
+      params.push('focus_ns=' + encodeURIComponent(cfg.focus_ns));
+      params.push('focus_name=' + encodeURIComponent(cfg.focus_name));
+      params.push('depth=' + encodeURIComponent(String(cfg.depth)));
+    }}
+    return '/api/graph' + (params.length ? '?' + params.join('&') : '');
+  }}
+
+  var g = window.AilurusGraph.mount(box, {{
+    url: buildUrl(),
+    focusId: (cfg.focus_ns && cfg.focus_name) ? (cfg.focus_ns + '/' + cfg.focus_name) : null,
+    i18n: cfg.i18n || {{}},
+    onStats: function (n, l) {{
+      if (statsEl) statsEl.textContent = n + ' · ' + l;
+    }},
+  }});
+
+  if (tagSel) {{
+    tagSel.addEventListener('change', function () {{
+      cfg.tag = tagSel.value;
+      g.load(buildUrl());
+    }});
+  }}
+  if (depthSel) {{
+    depthSel.addEventListener('change', function () {{
+      cfg.depth = Number(depthSel.value) || 2;
+      g.load(buildUrl());
+    }});
+  }}
+  if (searchEl) {{
+    searchEl.addEventListener('input', function () {{
+      g.setHighlight(searchEl.value);
+    }});
+  }}
+  var zin = document.getElementById('g-zoom-in');
+  var zout = document.getElementById('g-zoom-out');
+  var rst = document.getElementById('g-reset');
+  if (zin) zin.addEventListener('click', function () {{ g.zoomIn(); }});
+  if (zout) zout.addEventListener('click', function () {{ g.zoomOut(); }});
+  if (rst) rst.addEventListener('click', function () {{ g.fitView(); }});
+}})();
+</script>
+"""
+    return layout(t("Knowledge graph"), body, wide=True)
+
+
 # ---------- JSON API (graph + version history) ----------
 def _api_auth(request: Request) -> tuple[str | None, bool, JSONResponse | None]:
     """Authenticate an ``/api/*`` request.
@@ -3639,6 +3872,8 @@ routes = [
     Route("/api/memory/versions", api_memory_versions),
     Route("/api/memory/version", api_memory_version),
     Route("/api/memory/restore", api_memory_restore, methods=["POST"]),
+    Route("/graph", graph_page),
+    Route("/assets/graph.js", asset_graph_js),
 ]
 
 # Behind TLS (our own, or a trusted proxy's) the session cookie must never travel over

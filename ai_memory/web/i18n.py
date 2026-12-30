@@ -552,6 +552,23 @@ CS = {
     "No matching records": "Žádné odpovídající záznamy",
     "Failed to load version.": "Nepodařilo se načíst verzi.",
     "Failed to restore version.": "Nepodařilo se obnovit verzi.",
+    # knowledge graph UI (PR 4)
+    "Graph": "Graf",
+    "Knowledge graph": "Vědomostní graf",
+    "Local graph": "Lokální graf",
+    "Open full graph": "Otevřít celý graf",
+    "Reset view": "Resetovat pohled",
+    "Zoom in": "Přiblížit",
+    "Zoom out": "Oddálit",
+    "Depth": "Hloubka",
+    "Highlight…": "Zvýraznit…",
+    "No linked neighbors yet.": "Zatím žádné propojené záznamy.",
+    "No records match this filter.": "Tomuto filtru neodpovídají žádné záznamy.",
+    "Drag nodes to move, scroll to zoom, click a node to open.":
+        "Uzly lze přesouvat tažením, kolečkem přibližovat, kliknutím záznam otevřeš.",
+    "Show all": "Zobrazit vše",
+    "Focus": "Zaměření",
+    "Failed to load graph.": "Nepodařilo se načíst graf.",
 }
 
 
