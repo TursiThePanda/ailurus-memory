@@ -12,6 +12,21 @@ private repository; their entries are summaries of its history.
 - Admin web JSON endpoints (`GET /api/graph`, `GET /api/memory/versions`, `GET /api/memory/version`, `POST /api/memory/restore`), restricted to the authenticated owner session (with CSRF protection on POST).
 - Admin web editor enhancements (zero CDN, zero Node.js build): Markdown toolbar with Edit/Split/Preview modes and clickable `[[wiki-links]]`, `[[` autocomplete, hierarchical tag folder tree with prefix filtering on `/memories`, backlinks card, version preview/restore dialog, and interactive local Canvas knowledge graph at `/graph` and inside `/memory` (packaged in both `ai-memory.spec` and `ailurus-memory-mac.spec`).
 
+### Changed
+- Container: filelock 4.3.0 and opentelemetry-api 1.45.2, which fix published
+  vulnerabilities.
+
+### Security
+- **Attachments that agents read out no longer stay on the disk.** `memory_attachment_get`
+  wrote a decrypted copy that nothing removed, and other accounts on the computer could
+  read it. The copy is now readable only by the account running the memory and is removed
+  after a day, at the next start or read-out. Copies left by older versions go the same way.
+  A program running under another account has to use `save_to`.
+- An agent that lost access to a namespace could see names from it in upkeep hints for up
+  to five minutes.
+- The clear-text table `memory_links`, written by development builds of the link graph, is
+  removed when the memory is opened.
+
 ## [1.10.0] — 2026-12-24
 
 ### Added

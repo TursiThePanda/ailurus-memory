@@ -1,6 +1,6 @@
 """Shared parser and resolver for ``[[wiki-links]]`` inside record content.
 
-Used by both ``SecureStore`` (to keep the ``memory_links`` index current) and
+Used by both ``SecureStore`` (to work out the link graph on read) and
 ``features/lint.py`` (to report broken links) so the two can never disagree on
 what counts as a link — including aliases (``[[target|display text]]``),
 code blocks, and prose placeholders.

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import functools
 import os
+import re
+import time
 from contextvars import ContextVar
 
 from mcp.server.mcpserver import MCPServer
@@ -578,6 +580,46 @@ MAX_ATTACHMENT_MB = float(os.environ.get("AI_MEMORY_MAX_ATTACHMENT_MB", "25"))
 # agent only needs to know a file exists.
 ATTACHMENT_OUT = str(paths.attachments_dir())
 
+# These copies are decrypted, so they are for this account only and do not stay: a day is
+# long enough for an agent to open one, and it can always ask for it again.
+ATTACHMENT_COPY_SECONDS = 24 * 3600
+_COPY_NAME = re.compile(r"[0-9a-f]{16}-.+", re.DOTALL)  # the names memory_attachment_get gives
+
+
+def clean_attachment_copies() -> int:
+    """Remove read-out copies older than a day; returns how many. Runs at start and
+    before each read-out. Only files named the way memory_attachment_get names them:
+    the folder can be set by the user, so anything else in it is not ours to delete."""
+    removed = 0
+    try:
+        with os.scandir(ATTACHMENT_OUT) as entries:
+            found = list(entries)
+    except OSError:
+        return 0
+    for entry in found:
+        try:
+            if (_COPY_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)
+                    and time.time() - entry.stat(follow_symlinks=False).st_mtime
+                    > ATTACHMENT_COPY_SECONDS):
+                os.unlink(entry.path)
+                removed += 1
+        except OSError:
+            pass  # open in another program (Windows), or already gone
+    return removed
+
+
+def _write_private(target: str, data: bytes) -> None:
+    """A new file only this account can read. An older copy is replaced, not reused: it
+    would keep the permissions it had."""
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+
 
 def _elsewhere() -> bool:
     """The agent runs on another computer, so a path it names is a path on OURS.
@@ -657,17 +699,24 @@ def memory_attachment_get(namespace: str, name: str, attachment_id: str,
     cost more context than the entire store, and it is usually not needed — knowing a
     diagram exists is often the whole point. Open the file yourself if you must see
     inside it. The path is on the server; `save_to` works only on that same machine.
+    Without `save_to` the file is a temporary copy, removed after a day.
     """
     _enforce(namespace, "r")
     if save_to and _elsewhere():
         raise ValueError("save_to is a path on the memory's server, so it can only be used "
                          "by an agent running there; leave it out")
     meta, data = STORE.attachment(namespace, name, attachment_id, agent=_viewer())
-    target = os.path.expanduser(save_to) if save_to else os.path.join(
-        ATTACHMENT_OUT, f"{attachment_id}-{os.path.basename(meta['filename'])}")
-    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-    with open(target, "wb") as fh:
-        fh.write(data)
+    if save_to:
+        target = os.path.expanduser(save_to)
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        with open(target, "wb") as fh:
+            fh.write(data)
+    else:
+        clean_attachment_copies()
+        target = os.path.join(ATTACHMENT_OUT,
+                              f"{attachment_id}-{os.path.basename(meta['filename'])}")
+        os.makedirs(ATTACHMENT_OUT, mode=0o700, exist_ok=True)
+        _write_private(target, data)
     return {**meta, "path": target}
 
 
@@ -987,6 +1036,7 @@ def main() -> None:
         return
     os.makedirs(os.path.dirname(DB), exist_ok=True)
     STORE = SecureStore(DB, get_passphrase())
+    clean_attachment_copies()
     _install_dynamic_instructions()
     print(f"[ai-memory] unlocked, store: {DB}")
     mcp.run(transport="stdio")

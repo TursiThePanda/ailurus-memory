@@ -165,6 +165,7 @@ def main() -> None:
     server.STORE = store
     server.MODE_HTTP = True
     server._install_dynamic_instructions()
+    server.clean_attachment_copies()
     # The export schedule has exactly one owner, or two processes race to write the
     # same destination. With one process there is only one candidate.
     export.Scheduler(store, db).start()

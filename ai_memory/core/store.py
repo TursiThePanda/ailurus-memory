@@ -91,6 +91,7 @@ class SecureStore:
             if new:
                 self._bootstrap(passphrase)
             self.cipher = self._unlock(passphrase)
+            self._drop_link_table()
         except BaseException:
             self.db.close()
             raise
@@ -172,6 +173,24 @@ class SecureStore:
             c.execute("INSERT OR IGNORE INTO meta (k,v) VALUES (?,?)",
                       ("reads_since", _now().encode()))
         c.commit()
+
+    def _drop_link_table(self) -> None:
+        """Remove `memory_links`, which development builds before 1.11 kept in clear text:
+        which record links to which. Links are worked out on read now."""
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                               " AND name='memory_links'").fetchone():
+            return
+        # Without secure_delete the rows would stay readable in the file's free pages
+        before = self.db.execute("PRAGMA secure_delete").fetchone()[0]
+        self.db.execute("PRAGMA secure_delete=ON")
+        try:
+            self.db.execute("DROP TABLE IF EXISTS memory_links")
+            self.db.commit()
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.OperationalError:
+            self.db.rollback()  # another process holds the database: next start does it
+        finally:
+            self.db.execute(f"PRAGMA secure_delete={int(before)}")
 
     def _meta(self, k: str):
         row = self.db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()

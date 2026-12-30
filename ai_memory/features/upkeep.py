@@ -75,7 +75,7 @@ SKIP_CHECKS = {"unread"}
 
 SEVERITY_ORDER = {"broken": 0, "stale": 1, "hygiene": 2}
 
-_cache: dict[str | None, tuple[str, float, list[dict]]] = {}
+_cache: dict[str | None, tuple[tuple, float, list[dict]]] = {}
 _cache_lock = threading.Lock()
 
 # Every finding handed out recently, by id. The natural order for an agent is "fix it,
@@ -199,13 +199,16 @@ def all_findings(store, agent: str | None = None, readable=None) -> list[dict]:
     """Every finding the agent may see, decorated with id/fix/records, decisions NOT
     applied. Cached per agent (see CACHE_SECONDS)."""
     readable = readable or (lambda ns: True)
-    token = store.change_token()
+    # The change token does not cover permissions, and a finding can name records of other
+    # namespaces in its text (an ambiguous link, a suggestion). So what the agent may read
+    # is part of the key: a permission given or taken away means a fresh computation.
+    token = (store.change_token(),
+             frozenset(ns for (ns,) in store.db.execute("SELECT DISTINCT namespace FROM memories")
+                       if readable(ns)))
     with _cache_lock:
         hit = _cache.get(agent)
         if hit and hit[0] == token and time.monotonic() - hit[1] < CACHE_SECONDS:
-            # permissions may have changed since; the token does not cover them
-            return [f for f in hit[2]
-                    if all(readable(x.split("/", 1)[0]) for x in f["records"])]
+            return list(hit[2])
     found = _compute(store, agent, readable)
     with _cache_lock:
         _cache[agent] = (token, time.monotonic(), found)
