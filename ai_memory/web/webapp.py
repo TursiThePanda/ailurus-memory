@@ -54,6 +54,7 @@ from ai_memory.features import timeline
 from ai_memory.features.sections import FULL_READ_LIMIT
 from ai_memory.features import updates
 from ai_memory.features import upkeep
+from ai_memory.features import usage
 from ai_memory.server import netconf
 from ai_memory.web.i18n import DEFAULT_LANG, LANGS, get_lang, set_lang, t
 from ai_memory.core import paths
@@ -508,7 +509,8 @@ NAV = (
                 ("/namespaces", "Namespaces", ("/namespace",)), ("/tags", "Tags", ()),
                 ("/deleted", "Deleted", ()))),
     ("Agents", (("/agents", "Agents and permissions", ()),
-                ("/instructions", "AI instructions", ()))),
+                ("/instructions", "AI instructions", ()),
+                ("/usage", "Tool use", ()))),
     ("Upkeep", (("/upkeep", "Problems found", ()), ("/reminders", "Reminders", ()))),
     ("Settings", (("/settings", "Settings", ()), ("/passphrase", "Password", ()))),
 )
@@ -813,6 +815,47 @@ async def agents_page(request: Request):
 = <select name=perm>{perm_opts}</select> <button>{esc(t("Save"))}</button></form></details>
 """
     return layout(t("Agents and permissions"), body, wide=len(shown) + len(agents) > 7)
+
+
+# ---------- tool use ----------
+USAGE_WEEKS = (1, 4, 12, 26)
+
+
+async def usage_page(request: Request):
+    """Which tools agents call. Numbers only: features/usage.py keeps nothing else."""
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    from ai_memory.server import server
+    q = request.query_params
+    weeks = int(q["weeks"]) if q.get("weeks") in map(str, USAGE_WEEKS) else 4
+    data = await run_in_threadpool(usage.report, STORE, weeks, q.get("agent") or None)
+    tools = data["tools"]
+    offered = [x.name for x in server.mcp._tool_manager.list_tools()
+               if x.name not in server.LEGACY]
+    total = sum(row["calls"] for row in tools.values())
+    rows = ""
+    for name in sorted({*offered, *tools}, key=lambda n: (-tools.get(n, {}).get("calls", 0), n)):
+        row = tools.get(name, {"calls": 0, "refused": 0, "params": {}})
+        params = ", ".join(f"{p} {n}" for p, n in
+                           sorted(row["params"].items(), key=lambda kv: (-kv[1], kv[0])))
+        share = f"{row['calls'] / total:.0%}" if total else ""
+        rows += (f"<tr><td><code>{esc(name)}</code></td><td>{row['calls']}</td><td>{share}</td>"
+                 f"<td>{row['refused'] or ''}</td><td class=muted>{esc(params)}</td></tr>")
+    agents = "".join(f"<option{' selected' if a == q.get('agent') else ''}>{esc(a)}</option>"
+                     for a in data["agents"])
+    spans = "".join(f"<option value={w}{' selected' if w == weeks else ''}>{w}</option>"
+                    for w in USAGE_WEEKS)
+    since = (f"<p class=muted>{esc(t('Counted since'))} {esc(data['since'])}.</p>"
+             if data["since"] else f"<p class=muted>{esc(t('Nothing counted yet.'))}</p>")
+    intro = t("How often agents call each tool. Only numbers are kept, for half a year: "
+              "no questions, no record names, no texts.")
+    body = f"""<h2>{esc(t("Tool use"))}</h2><p class=muted>{esc(intro)}</p>{since}
+<form method=get action=/usage>{esc(t("agent"))} <select name=agent>
+<option value="">{esc(t("all"))}</option>{agents}</select>
+{esc(t("weeks"))} <select name=weeks>{spans}</select> <button>{esc(t("Show"))}</button></form>
+<table><thead><tr><th>{esc(t("tool"))}</th><th>{esc(t("calls"))}</th><th>{esc(t("share"))}</th>
+<th>{esc(t("refused"))}</th><th>{esc(t("options used"))}</th></tr></thead><tbody>{rows}</tbody></table>"""
+    return layout(t("Tool use"), body)
 
 
 # ---------- namespaces ----------
@@ -3943,6 +3986,7 @@ routes = [
     Route("/tags", tags_page),
     Route("/tags/rename", rename_tag, methods=["POST"]),
     Route("/tags/delete", delete_tag, methods=["POST"]),
+    Route("/usage", usage_page),
     Route("/instructions", instructions_page),
     Route("/instructions", save_instructions, methods=["POST"]),
     Route("/instructions/reset", reset_instructions, methods=["POST"]),

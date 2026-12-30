@@ -580,4 +580,16 @@ TEXTS = {
     "Show all": "Alle anzeigen",
     "Focus": "Fokus",
     "Failed to load graph.": "Graph konnte nicht geladen werden.",
+    "Tool use": "Werkzeugnutzung",
+    "Counted since": "Gezählt seit",
+    "Nothing counted yet.": "Noch nichts gezählt.",
+    "weeks": "Wochen",
+    "Show": "Anzeigen",
+    "tool": "Werkzeug",
+    "calls": "Aufrufe",
+    "share": "Anteil",
+    "refused": "abgelehnt",
+    "options used": "genutzte Optionen",
+    "How often agents call each tool. Only numbers are kept, for half a year: no questions, no record names, no texts.":
+        "Wie oft Agenten die einzelnen Werkzeuge aufrufen. Gespeichert werden nur Zahlen, ein halbes Jahr lang: keine Fragen, keine Eintragsnamen, keine Texte.",
 }

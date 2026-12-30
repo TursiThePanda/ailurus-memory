@@ -15,9 +15,11 @@ The key lives in RAM only.
 from __future__ import annotations
 
 import functools
+import inspect
 import os
 import re
 import time
+from datetime import datetime, timezone
 from contextvars import ContextVar
 
 from mcp.server.mcpserver import MCPServer
@@ -27,6 +29,7 @@ from mcp.types import ToolAnnotations
 from ai_memory.features import clock
 from ai_memory.features import export
 from ai_memory.features import instructions as ai_instructions
+from ai_memory.features import links
 from ai_memory.features import lint
 from ai_memory.server import netconf
 from ai_memory.features import reminders
@@ -34,6 +37,7 @@ from ai_memory.features import sections
 from ai_memory.features import timeline
 from ai_memory.features import updates
 from ai_memory.features import upkeep
+from ai_memory.features import usage
 from ai_memory.core import paths
 from ai_memory.core.store import SecureStore, rev, slugify
 from ai_memory.core.unlock import get_passphrase
@@ -67,14 +71,23 @@ INDEX_COUNTS_MAX_CHARS = 240   # the one index line that must survive a client's
 # streamable_http_app() under our own uvicorn (see main()), which carries them.
 from ai_memory.core.version import __version__
 
-mcp = MCPServer("ai-memory", version=__version__, instructions=INSTRUCTIONS)
+class _Server(MCPServer):
+    async def list_tools(self):
+        return [t for t in await super().list_tools() if t.name not in LEGACY]
+
+
+mcp = _Server("ai-memory", version=__version__, instructions=INSTRUCTIONS)
 
 
 # memory_attachment_get writes a file and memory_lint can record a decision: not here
-READ_ONLY = {"memory_read", "memory_list", "memory_search", "memory_semantic_search",
-             "memory_similar", "memory_overlaps", "memory_tags", "memory_history",
-             "memory_audit", "memory_attachments", "get_backlinks",
-             "get_graph_neighborhood"}
+READ_ONLY = {"memory_read", "memory_list", "memory_search", "memory_tags",
+             "memory_history", "memory_audit", "get_backlinks", "get_graph_neighborhood"}
+
+# Tools that became a parameter of another one in 1.12: agents hardly ever called them, and
+# every tool costs room in every session. They still answer for clients and scripts that
+# have the name written down, but are not offered any more. To be removed in 1.13.
+LEGACY = {"memory_verify", "memory_semantic_search", "memory_similar", "memory_overlaps",
+          "memory_attach", "memory_attachment_get", "memory_detach"}
 
 
 def tool(fn):
@@ -83,12 +96,21 @@ def tool(fn):
     The SDK passes on the text of a ToolError only; anything else arrives as "Error
     executing tool ...", without the reason or the way out that the message gives. The
     function itself stays as it is for direct callers."""
+    optional = {p.name: p.default for p in inspect.signature(fn).parameters.values()
+                if p.default is not p.empty and p.name != "query"}  # no option
+
     @functools.wraps(fn)
     def call(*args, **kwargs):
+        refused = True
         try:
-            return fn(*args, **kwargs)
+            out = fn(*args, **kwargs)
+            refused = False
+            return out
         except (ValueError, LookupError, FileNotFoundError, PermissionError) as e:
             raise ToolError(str(e)) from e
+        finally:
+            usage.note(STORE, _agent(), fn.__name__, refused=refused, params=[
+                k for k, v in kwargs.items() if k in optional and v != optional[k]])
     # Says which tools only look, so a client need not ask the user before each search.
     # The rest carries no hint: every change can be undone from the history.
     mcp.tool(annotations=ToolAnnotations(read_only_hint=True)
@@ -314,6 +336,49 @@ def _with_upkeep(out: dict, namespace: str, name: str) -> dict:
     return _with_due(out)
 
 
+MAX_DESCRIPTION = 300   # what memory_write asks for
+MAX_UNLINKED = 5
+CONFIRM_AFTER_DAYS = 30
+# Rules and wishes are not facts somebody could check against reality
+NOT_CHECKABLE = {"feedback", "user", "preference", "convention", "decision", reminders.TYPE}
+
+
+def _write_hints(out: dict, new: str | None, old: str = "",
+                 description: str | None = None) -> dict:
+    """What the writer can still improve while the text is fresh. Said here because a hint
+    in the reply is read, and a tool one has to remember to call is not."""
+    if description and len(description) > MAX_DESCRIPTION:
+        out["description_too_long"] = (
+            f"{len(description)} characters, and it comes back with every search hit. "
+            f"Rewrite it to under {MAX_DESCRIPTION}: what it is, the current state; the "
+            f"history belongs in the text")
+    if new and out.get("type") != reminders.TYPE:
+        try:
+            names = STORE.matching(agent=_viewer(), readable=_can_read).keys()
+            found = links.unlinked(new, names, out["namespace"], out["name"])
+            before = links.unlinked(old, names, out["namespace"], out["name"]) if old else []
+            fresh = [f for f in found if f not in before][:MAX_UNLINKED]
+        except Exception:  # the record is saved; a hint must not turn that into an error
+            fresh = []
+        if fresh:
+            out["unlinked"] = fresh
+            out["unlinked_hint"] = ("the text names these records without a link; where it "
+                                    "means them, write [[name]] (memory_edit)")
+    return out
+
+
+def _confirm_hint(rec: dict) -> str | None:
+    """A record nobody confirmed for a while says so when it is read."""
+    if rec.get("type") in NOT_CHECKABLE:
+        return None
+    stamp = max(rec.get("verified") or "", rec.get("updated") or "")
+    days = lint._age_days(stamp, datetime.now(timezone.utc)) if stamp else None
+    if days is None or days < CONFIRM_AFTER_DAYS:
+        return None
+    return (f"last written or confirmed {int(days)} days ago. If you check it against "
+            f"reality now, save that: memory_update(verified=true)")
+
+
 def _with_due(out: dict) -> dict:
     """Hand over due reminders on a tool response (reminders.deliver): the route that
     does not depend on the client showing the connection instructions. Never raises."""
@@ -459,6 +524,7 @@ def memory_write(content: str, description: str, namespace: str | None = None,
         out["warning"] = (
             "an existing record covers similar ground — check whether this should have "
             "been a memory_update on it instead of a second record")
+    _write_hints(out, content, description=description)
     return _with_upkeep(out, out["namespace"], out["name"])
 
 
@@ -469,7 +535,8 @@ def memory_update(namespace: str, name: str, content: str | None = None,
                   new_tags: list[str] | None = None, note: str | None = None,
                   due: str | None = None, about: list[str] | None = None,
                   done: bool | None = None, section: str | None = None,
-                  append: bool = False, if_rev: str | None = None) -> dict:
+                  append: bool = False, if_rev: str | None = None,
+                  verified: bool = False) -> dict:
     """Update an existing memory, also a foreign or shared one. Only what you pass
     changes; the history is kept. Tags, links and `note` work as in memory_write; give
     `note` on every update. When the state changes, rewrite `description` to the current
@@ -484,9 +551,17 @@ def memory_update(namespace: str, name: str, content: str | None = None,
     `if_rev`: the `rev` you got from memory_read. If someone changed the text since,
     nothing is saved and you are told. Give it when you send a whole new text.
 
+    `verified=true`: you checked the record against reality just now: ran the command, saw
+    the service answer. Not when it merely sounds plausible. Works alone, too.
+
     For a reminder: `done=true` once it has been dealt with, or a new `due` ("+1d"
     postpones it) / `about`."""
     _enforce(namespace, "w")
+    if verified and all(v is None for v in (content, description, type, tags, new_tags, note,
+                                            due, about, done, section)) and not append:
+        return _verify(namespace, name)
+    before = (STORE.text(namespace, name, agent=_viewer()) or {}).get("content", "") \
+        if content is not None else ""
     if section is not None or append:
         if content is None:
             raise ValueError("`section` and `append` say where `content` goes; give it too")
@@ -525,25 +600,28 @@ def memory_update(namespace: str, name: str, content: str | None = None,
         out["rev"] = rev(content)
     if reminder is not None:
         out["reminder_status"] = reminders.write_status(STORE, reminder)
+    if verified:
+        out.update(_verify(out["namespace"], out["name"]))
+    _write_hints(out, content, before, description)
     return _with_upkeep(out, out["namespace"], out["name"])
 
 
-@tool
-def memory_verify(namespace: str, name: str) -> dict:
-    """Stamp a record as checked against reality, right now.
-
-    Only when you actually confirmed it: you ran the command, saw the service answer.
-    NOT when you merely read it and it sounded plausible. Editing the content clears
-    the stamp."""
-    _enforce(namespace, "w")
+def _verify(namespace: str, name: str) -> dict:
     out = STORE.mark_verified(namespace, name, agent=_agent())
     upkeep.invalidate()  # a stamp does not move the change token
     return out
 
 
 @tool
+def memory_verify(namespace: str, name: str) -> dict:
+    """Now memory_update(verified=true)."""
+    _enforce(namespace, "w")
+    return _verify(namespace, name)
+
+
+@tool
 def memory_edit(namespace: str, name: str, find: str, replace: str,
-                expect: int = 1, note: str | None = None) -> dict:
+                expect: int = 1, note: str | None = None, verified: bool = False) -> dict:
     """Replace exact text inside a record without reading or sending all of it: a renamed
     [[link]], one number, a path. To rewrite or extend a section use
     memory_update(section=...).
@@ -551,7 +629,8 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
     `expect` is how many times `find` occurs. If the real count differs, NOTHING is
     changed and the count comes back.
 
-    `note`: one sentence on WHY; memory_audit shows it."""
+    `note`: one sentence on WHY; memory_audit shows it. `verified=true`: you checked the
+    record against reality just now, not only this passage."""
     _enforce(namespace, "w")
     rec = STORE.text(namespace, name, agent=_viewer())
     if rec is None:
@@ -568,6 +647,9 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
     out = STORE.update(namespace=namespace, name=name, agent=_agent(), content=new,
                        note=note, _viewer=_viewer(), if_rev=rev(content))
     _renew(out["namespace"], out["name"])
+    if verified:
+        out.update(_verify(out["namespace"], out["name"]))
+    _write_hints(out, new, content)
     return _with_upkeep({"changed": True, "replacements": found, **out, "rev": rev(new)},
                         namespace, name)
 
@@ -590,6 +672,9 @@ def memory_read(namespace: str, name: str, section: str | None = None,
     rec = STORE.read(namespace, name, agent=_viewer())
     out = sections.shape(rec, section=section, outline=outline, brief=brief)
     out["rev"] = rev(rec.get("content"))
+    hint = _confirm_hint(rec)
+    if hint and not brief:
+        out["unconfirmed"] = hint
     return _with_upkeep(out, rec["namespace"], rec["name"])
 
 
@@ -678,12 +763,7 @@ def _source_path(file_path: str) -> str:
 @tool
 def memory_attach(namespace: str, name: str, file_path: str,
                   description: str = "") -> dict:
-    """Attach a local file to a memory: a diagram, a photo, a screenshot, a datasheet.
-    For what cannot be written down; text is searchable and cheap.
-
-    The file is read on the machine running this server (from another machine only out of
-    the server's inbox folder; the error names it) and stored encrypted in the memory.
-    Returns metadata only."""
+    """Now memory_attachments(add=...)."""
     _enforce(namespace, "w")
     path = _source_path(file_path)
     if not os.path.isfile(path):
@@ -703,9 +783,27 @@ def memory_attach(namespace: str, name: str, file_path: str,
 
 
 @tool
-def memory_attachments(namespace: str, name: str) -> list[dict]:
-    """What is attached to a record: id, filename, type, size, description. No bytes —
-    use memory_attachment_get to actually retrieve one."""
+def memory_attachments(namespace: str, name: str, add: str | None = None,
+                       description: str = "", get: str | None = None,
+                       save_to: str | None = None, remove: str | None = None) -> list[dict]:
+    """Files attached to a record: a diagram, a photo, a screenshot, a datasheet. For what
+    cannot be written down; text is searchable and cheap.
+
+    * Alone: what is there (id, filename, type, size, description), never the bytes.
+    * `add="/path"` with a `description`: attach a file. It is read on the machine running
+      this server; from another machine only out of the server's inbox folder (the error
+      names it).
+    * `get="id"`: write it to disk on the server and return the `path`; a temporary copy,
+      removed after a day. `save_to` is a path of your choice, on that same machine only.
+    * `remove="id"`: the bytes are gone for good."""
+    if sum(v is not None for v in (add, get, remove)) > 1:
+        raise ValueError("`add`, `get` and `remove` are one at a time")
+    if add is not None:
+        return [memory_attach(namespace, name, add, description)]
+    if get is not None:
+        return [memory_attachment_get(namespace, name, get, save_to)]
+    if remove is not None:
+        return [memory_detach(namespace, name, remove)]
     _enforce(namespace, "r")
     return STORE.attachments(namespace, name, agent=_viewer())
 
@@ -713,12 +811,7 @@ def memory_attachments(namespace: str, name: str) -> list[dict]:
 @tool
 def memory_attachment_get(namespace: str, name: str, attachment_id: str,
                           save_to: str | None = None) -> dict:
-    """Write one attachment to disk and return its metadata plus the path; open the file
-    yourself if you must see inside it.
-
-    The path is on the server; `save_to` works only on that same machine. Without it the
-    file is a temporary copy, removed after a day.
-    """
+    """Now memory_attachments(get=...)."""
     _enforce(namespace, "r")
     if save_to and _elsewhere():
         raise ValueError("save_to is a path on the memory's server, so it can only be used "
@@ -740,30 +833,49 @@ def memory_attachment_get(namespace: str, name: str, attachment_id: str,
 
 @tool
 def memory_detach(namespace: str, name: str, attachment_id: str) -> dict:
-    """Remove an attachment from a record. The bytes are gone from the store; only the
-    metadata survives, in the record's history."""
+    """Now memory_attachments(remove=...)."""
     _enforce(namespace, "w")
     return STORE.detach(namespace, name, attachment_id, agent=_agent())
 
 
+LIST_PAGE = 100   # records with their descriptions in one reply
+
+
 @tool
 def memory_list(namespace: str | None = None, type: str | None = None,
-                tags: list[str] | None = None) -> list[dict]:
-    """List memory summaries (without the body). Optionally filter by type and tags
-    (all given tags must match). You only see namespaces you may read."""
+                tags: list[str] | None = None, details: bool = False,
+                offset: int = 0) -> list[dict]:
+    """What is in the memory, without the texts. Filter by namespace, type and tags (all
+    given tags must match).
+
+    Up to 100 records come with description and metadata. More come as names only, per
+    namespace: filter, search, or go through them with `details=true`, 100 at a time;
+    `next_offset` at the end says where to go on."""
     items = STORE.list(namespace, type=type, tags=tags, agent=_viewer())
     if MODE_HTTP:
         items = [m for m in items if STORE.can(current_agent.get(), m["namespace"], "r")]
-    return items
+    offset = max(0, offset)
+    if len(items) <= LIST_PAGE and not offset:
+        return items
+    if not details and not offset:
+        by_ns: dict[str, list[str]] = {}
+        for m in items:
+            by_ns.setdefault(m["namespace"], []).append(m["name"])
+        return [{"namespace": ns, "records": len(names), "names": names}
+                for ns, names in by_ns.items()]
+    page = items[offset:offset + LIST_PAGE]
+    if offset + LIST_PAGE < len(items):
+        page = page + [{"next_offset": offset + LIST_PAGE, "total": len(items)}]
+    return page
 
 
 MAX_EXCERPT = 1000  # characters per hit; reading the record is cheaper beyond that
 
 
 @tool
-def memory_search(query: str, namespaces: list[str] | None = None, limit: int = 10,
+def memory_search(query: str = "", namespaces: list[str] | None = None, limit: int = 10,
                   type: str | None = None, tags: list[str] | None = None,
-                  excerpt: int = 160) -> list[dict]:
+                  excerpt: int = 160, like: str | None = None) -> list[dict]:
     """Search what you may read, best match first: by words and, where the meaning model
     is installed, by meaning too, so a question in other words or another language works.
     Accents and case do not matter. An address, a path or an entity id is found as a
@@ -771,8 +883,24 @@ def memory_search(query: str, namespaces: list[str] | None = None, limit: int = 
 
     `match` (first five hits) is the section and the text around the place: read on with
     memory_read(section=...). `excerpt` is its length in characters, 0 = none.
-    `found_by` is words, meaning or both; meaning alone can be a near miss."""
+    `found_by` is words, meaning or both; meaning alone can be a near miss.
+
+    `like="namespace/name"` instead of a query: the records most similar to that one, by
+    meaning. Around 0.4 is related; above 0.75 the two are often one subject."""
     from ai_memory.features import semantic
+    if like is not None:
+        if query.strip():
+            raise ValueError("give `query` or `like`, not both")
+        ns, _, name = like.partition("/")
+        if not name:
+            raise ValueError("`like` is a record as namespace/name")
+        found = memory_similar(ns, name, limit=limit)
+        if "similar" not in found:
+            raise ValueError(f"{found['unavailable']}. {found.get('fix', '')}".strip())
+        return [h for h in found["similar"]
+                if (not namespaces or h["namespace"] in namespaces)]
+    if not query.strip():
+        raise ValueError("`query` is empty; memory_list shows what is there")
     kw = dict(namespaces=namespaces, type=type, tags=tags, limit=limit, agent=_viewer(),
               readable=_can_read, excerpt=max(0, min(excerpt, MAX_EXCERPT)))
     try:
@@ -856,7 +984,7 @@ def memory_audit(limit: int | None = None, since: str | None = None,
 @tool
 def memory_lint(severity: str | None = None, limit: int = 100,
                 include_optional: bool = False,
-                resolve: list[dict] | None = None) -> dict:
+                resolve: list[dict] | None = None, overlaps: bool = False) -> dict:
     """Hygiene check over the memory: broken [[links]], records still marked as
     unfinished, untagged records, empty or duplicated descriptions.
 
@@ -879,12 +1007,11 @@ def memory_lint(severity: str | None = None, limit: int = 100,
     changes) or 'user_said_keep' (the user decided to leave it; holds for good). Decided
     items are left out of the findings; `dismissed` says how many.
 
-    The reply also carries `backup`, which is NOT about the records: it is whether the
-    store has been backed up recently enough. It rides along here because this is the
-    call an agent makes when asked to check the memory's health, and a memory whose
-    backup quietly stopped is the least healthy state it can be in — discovered when it
-    is needed, which is the one moment nothing can be done. `backup.stale` is only ever
-    true when an export is configured and overdue; tell the user, do not act on it."""
+    `overlaps=true` adds `overlaps`: pairs of records that seem to cover the same ground.
+    Tell the user what each one holds and let them decide; do not merge on your own.
+
+    `backup` says whether the store was backed up recently enough. `backup.stale` is true
+    only when an export is set up and overdue; tell the user, do not act on it."""
     resolved = None
     if resolve:
         resolved = upkeep.resolve(STORE, resolve, agent=_agent(), viewer=_viewer(),
@@ -905,6 +1032,9 @@ def memory_lint(severity: str | None = None, limit: int = 100,
            "findings": findings[:max(1, min(limit, 500))]}
     if resolved is not None:
         out["resolve"] = resolved
+    if overlaps:
+        found = memory_overlaps()
+        out["overlaps"] = found.get("pairs", found)
     return out
 
 
@@ -929,10 +1059,7 @@ def _semantic_or_hint(fn, *args, **kwargs):
 @tool
 def memory_similar(namespace: str, name: str, limit: int = 5,
                    threshold: float = 0.4) -> dict:
-    """Records covering ground similar to this one, by meaning.
-
-    Around 0.4 is 'related'; above 0.75 usually means they should be one record. Before
-    writing about something new, look for it with memory_search."""
+    """Now memory_search(like="namespace/name")."""
     _enforce(namespace, "r")
     from ai_memory.features import semantic
     return _semantic_or_hint(
@@ -944,10 +1071,7 @@ def memory_similar(namespace: str, name: str, limit: int = 5,
 @tool
 def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25,
                            excerpt: int = 160) -> dict:
-    """Search by MEANING only. memory_search already includes it; use this for `threshold`
-    or when words get in the way.
-
-    `match` and `excerpt` work as in memory_search."""
+    """Now part of memory_search."""
     from ai_memory.features import semantic
     hits = _semantic_or_hint(
         lambda: semantic.search(STORE, query, limit=limit, threshold=threshold,
@@ -960,10 +1084,7 @@ def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25,
 
 @tool
 def memory_overlaps(threshold: float = 0.65, limit: int = 20) -> dict:
-    """Pairs of records that appear to cover the same ground — candidates for merging.
-
-    Housekeeping: report them to the user with what each one holds, and let the user
-    decide. Do not merge or delete records on your own."""
+    """Now memory_lint(overlaps=true)."""
     from ai_memory.features import semantic
     pairs = _semantic_or_hint(
         lambda: semantic.overlaps(STORE, threshold=threshold, limit=limit,

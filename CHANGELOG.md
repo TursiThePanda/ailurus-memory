@@ -23,6 +23,12 @@ private repository; their entries are summaries of its history.
   why, for all records or as one of your agents.
 - The preview of an older version can show what that version changed and what has changed since.
 - Tools that only read are marked as such, so a client can stop asking before each search.
+- **Agents, Tool use** in the admin web shows how often each agent calls each tool. Only numbers
+  are kept, no questions and no record names.
+- `memory_update` and `memory_edit` take `verified=true` for a record that was checked against
+  reality. `memory_read` points out records nobody has changed or confirmed for 30 days.
+- The reply to a write names existing records the text mentions without a link, and says when
+  the description is longer than 300 characters.
 
 ### Changed
 - **Ailurus Memory is now free software under the GNU General Public License, version 3 or
@@ -37,6 +43,12 @@ private repository; their entries are summaries of its history.
 - **The graph of more than 60 records is sorted into groups** by links, names and tags. Each
   group has a box with a title; a click zooms in, Esc goes back. Links between groups show only
   for the record under the pointer. The colour of a dot is the type of the record.
+- **16 MCP tools instead of 23.** `memory_verify`, `memory_semantic_search`, `memory_similar`,
+  `memory_overlaps`, `memory_attach`, `memory_attachment_get` and `memory_detach` became options
+  of other tools (table in the user guide). They still answer when called by name and will be
+  removed in the version after this one.
+- `memory_list` returns only names, per namespace, when more than 100 records fit. With
+  `details=true` it returns the descriptions, 100 records at a time.
 - `memory_search` joins both searches when the meaning model is installed. `found_by` in a hit
   says which one found it. `score` has a different scale than before.
 - A question may be in another language than the records. Checked for English, Czech, German,

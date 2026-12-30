@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("a record holding no volatile fact is never flagged",
           "preferences" not in names_for(aged, "unverified"))
     check("the finding says what to do",
-          bool(aged) and "memory_verify" in aged[0]["detail"])
+          bool(aged) and "verified=true" in aged[0]["detail"])
 
     # a fresh stamp resets the clock, an old one does not. Note the two horizons: the
     # stamp is written today, so it is only "fresh" when seen from inside the window —

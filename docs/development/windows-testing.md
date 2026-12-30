@@ -93,5 +93,5 @@ run `setup` at the end.
 ## What is deliberately NOT built on Windows
 
 The semantic layer (`onnxruntime`, `numpy`, `tokenizers`) is excluded from the bundle.
-`memory_semantic_search` and `memory_similar` will answer "the local embedding model is
+`memory_search(like=...)` will answer "the local embedding model is
 not set up"; everything else works. That is by design, not a fault.

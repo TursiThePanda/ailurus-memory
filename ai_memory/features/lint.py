@@ -257,7 +257,7 @@ def check_unverified(records: list[dict], *, max_age_days: int = STALE_AFTER_DAY
         out.append(_finding(
             "stale", "unverified", r["namespace"], r["name"],
             f"holds an address, port or version last {how} {int(age)} days ago — "
-            f"re-check it and stamp it with memory_verify"))
+            f"re-check it and save that with memory_update(verified=true)"))
     return out
 
 

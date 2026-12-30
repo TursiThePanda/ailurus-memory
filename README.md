@@ -37,7 +37,7 @@ Each AI tool remembers things its own way, and none of them share:
 - A warning when a new record covers the same ground as an existing one
 - Files attached to a record: a photo, a diagram, a screenshot of an error
 - Tags with a slash, such as `home/network`, show as folders beside the list of records
-- 23 MCP tools in all, listed in the [user guide](docs/user-guide.md#mcp-tools)
+- 16 MCP tools in all, listed in the [user guide](docs/user-guide.md#mcp-tools)
 
 **Links between records**
 - Write `[[name]]` or `[[namespace/name]]` in a record and it becomes a link. Every record also lists the records that link to it

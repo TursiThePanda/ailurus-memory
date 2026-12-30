@@ -37,11 +37,11 @@ DECISIONS_KEY = "upkeep_decisions"
 
 OUTCOMES = ("fixed", "not_a_problem", "user_said_keep")
 
-# Overlap pairs worth an `ask_user`. Higher than memory_overlaps' 0.65 on purpose: that
-# tool is a magnifying glass the user points; this one speaks up unasked, so it should
+# Overlap pairs worth an `ask_user`. Higher than the 0.65 of memory_lint(overlaps=true)
+# on purpose: that is a magnifying glass the user points; this one speaks up unasked, so it should
 # only do so when a pair is close. It was 0.70 until a store of 314 records, where that
 # meant some 340 pairs, nearly all related but distinct; 0.80 left 32. A duplicate below
-# it is not reported here, only by memory_overlaps.
+# it is not reported here, only by memory_lint(overlaps=true).
 OVERLAP_THRESHOLD = 0.8
 
 # How many items ride along on one response. A record with ten problems would otherwise

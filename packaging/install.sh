@@ -24,7 +24,7 @@ usage: ./packaging/install.sh [--semantic] [--qt] [--tray]
                     [--no-service] [--no-autostart] [--uninstall]
 
   --semantic    also install the local embedding model's dependencies (~200 MB:
-                onnxruntime, tokenizers, numpy). Needed for memory_semantic_search
+                onnxruntime, tokenizers, numpy). Needed for search by meaning
                 and duplicate detection; the model itself is a separate download.
   --qt          draw the passphrase dialog with Qt instead of tkinter (~230 MB,
                 PySide6). Cosmetic only: it looks native in KDE, while the built-in

@@ -43,6 +43,32 @@ def extract_targets(text: str) -> list[str]:
     return out
 
 
+# A record name in running text, also as namespace/name
+_NAME_RE = re.compile(r"[\w.-]+(?:/[\w.-]+)?")
+FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+
+
+def unlinked(text: str, records: Iterable[tuple[str, str]], source_ns: str,
+             source_name: str) -> list[str]:
+    """Records the text names without linking them anywhere, as namespace/name.
+
+    Only names with a hyphen count: `guitar` or `memory` is an ordinary word far more often
+    than it is the record of that name. A name in backticks counts, a code block does not."""
+    records = list(records)
+    resolver = Resolver(records)
+    linked = {resolver.resolve(t, source_ns) for t in extract_targets(text)}
+    out: list[str] = []
+    for word in _NAME_RE.findall(LINK_RE.sub(" ", FENCE_RE.sub(" ", text or ""))):
+        word = word.strip(".-_")
+        if "-" not in word:
+            continue
+        hit = resolver.resolve(word, source_ns)
+        if hit and hit not in linked and hit != (source_ns, source_name):
+            linked.add(hit)
+            out.append("/".join(hit))
+    return out
+
+
 def parse_target(target: str) -> tuple[str | None, str]:
     """Split ``target`` into ``(namespace | None, name)``."""
     if "/" in target:

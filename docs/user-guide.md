@@ -256,7 +256,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 
 ## MCP tools
 
-23 of them. The descriptions below come from the tool definitions themselves — an agent sees the same text on connect, so this table cannot drift from what the server actually offers (`tests/test_packaging.py` checks that every tool appears here).
+16 of them. An agent gets the full descriptions from the server when it connects; `tests/test_packaging.py` checks that every tool appears here.
 
 
 **Reading**
@@ -264,10 +264,8 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | tool | what it does |
 |---|---|
 | `memory_read` | Read one memory, with metadata and provenance. |
-| `memory_list` | List memory summaries (without the body). Optionally filter by type and tags (all given tags must match). You only see namespaces you may read. |
-| `memory_search` | Search by words and, where the meaning model is installed, by meaning too, optionally narrowed to namespaces, a type and tags. The first five hits show the section and the text around the place. |
-| `memory_semantic_search` | Search by MEANING only, with a threshold. `memory_search` already includes it. |
-| `memory_similar` | Records covering ground similar to this one, by meaning rather than words. |
+| `memory_list` | What is in the memory, without the texts, filtered by namespace, type and tags. Up to 100 records come with description and metadata; more come as names only, or with `details=true` 100 at a time (`offset`). |
+| `memory_search` | Search by words and, where the meaning model is installed, by meaning too, optionally narrowed to namespaces, a type and tags. The first five hits show the section and the text around the place. `like="namespace/name"` finds the records most similar to one record instead. |
 | `memory_tags` | Existing tags with a record count. Look here BEFORE inventing a new one — a new tag can only be created after the user approves it (the new_tags … |
 | `get_backlinks` | Records that link TO `namespace/name` via `[[wiki-links]]`, computed on read and filtered by both ACL layers. |
 | `get_graph_neighborhood` | Return the local wiki-link graph around `namespace/name` up to `depth` hops, strictly filtered by both ACL layers before traversal. |
@@ -278,9 +276,8 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | tool | what it does |
 |---|---|
 | `memory_write` | Store a new memory (or overwrite one with the same name). Without a namespace it goes into your own. |
-| `memory_update` | Update an existing memory (including a foreign or shared one). Records you as updated_by; the history is kept. The same tag rules as memory_write … With `section` or `append` only a part of the record changes; `if_rev` refuses to overwrite a newer text. |
+| `memory_update` | Update an existing memory (including a foreign or shared one). Records you as updated_by; the history is kept. The same tag rules as memory_write … With `section` or `append` only a part of the record changes; `if_rev` refuses to overwrite a newer text; `verified=true` says the record was checked against reality. |
 | `memory_edit` | Replace exact text inside a record, without reading the whole thing. |
-| `memory_verify` | Stamp a record as checked against reality, right now. |
 | `memory_delete` | Delete a memory. The record's history is kept (you can look it up and restore it via memory_history). |
 | `memory_move` | Move a memory to another namespace (typically promoting it to 'shared' so every agent can see it). Requires write permission on both the source and … |
 
@@ -289,10 +286,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 
 | tool | what it does |
 |---|---|
-| `memory_attach` | Attach a local file to a memory — a diagram, a photo of the built thing, a screenshot of the error, a datasheet extract. |
-| `memory_attachments` | What is attached to a record: id, filename, type, size, description. No bytes — use memory_attachment_get to actually retrieve one. |
-| `memory_attachment_get` | Write one attachment to disk and return its metadata plus the path. |
-| `memory_detach` | Remove an attachment from a record. The bytes are gone from the store; only the metadata survives, in the record's history. |
+| `memory_attachments` | What is attached to a record. `add="/path"` attaches a file, `get="id"` writes one to disk and returns the path, `remove="id"` deletes it. Never the bytes themselves. |
 
 
 **Looking back, and hygiene**
@@ -303,12 +297,36 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | `memory_revert` | Restore a record to the content of the given version (index from memory_history, counting only the versions that have content; 0 = oldest, -1 = the newest one). |
 | `memory_audit` | The timeline: who changed what, when and why, across the whole memory, newest first. Each row names the sections that changed and carries the writer's `note`; `group="day"` gives one entry per day and record (see *The timeline*). |
 | `memory_lint` | Hygiene check over the memory: broken [[links]], records still marked as unfinished, untagged records, empty or duplicated descriptions. Each finding has an `id` and a `fix`; `resolve=[{id, outcome}]` records a decision so the item is not raised again (see *Memory upkeep*). |
-| `memory_overlaps` | Pairs of records that appear to cover the same ground — candidates for merging. |
+
+### Tools that were merged in 1.12
+Agents hardly ever called these, and every tool costs room in every session. They are no longer offered, but still answer for scripts that call them by name. They will be removed in 1.13.
+
+| old | now |
+|---|---|
+| `memory_verify` | `memory_update(verified=true)`, also on `memory_edit` |
+| `memory_semantic_search` | `memory_search`, which searches by meaning too |
+| `memory_similar` | `memory_search(like="namespace/name")` |
+| `memory_overlaps` | `memory_lint(overlaps=true)` |
+| `memory_attach` | `memory_attachments(add="/path")` |
+| `memory_attachment_get` | `memory_attachments(get="id")` |
+| `memory_detach` | `memory_attachments(remove="id")` |
+
+A client that only calls tools from the list it was given needs a new session after the update.
+
+### What a reply points out
+Agents rarely call a tool that only tidies up, so the server says these things in the reply to a call they make anyway:
+
+- `unlinked`: the new text names existing records without a `[[link]]`. Only names with a hyphen count, and only records the agent may read.
+- `description_too_long`: the description has more than 300 characters.
+- `unconfirmed`: a record that was read has been neither changed nor confirmed for 30 days or more. Rules, decisions and reminders are left out.
+
+### Which tools agents use
+**Agents → Tool use** in the admin web shows how often each agent called each tool, how many calls were refused and which options were used. The server keeps these numbers encrypted in the memory for half a year. It keeps no questions, record names or texts. Up to a minute of counts is lost when the program is killed.
 
 ### Duplicates are caught on the way in
 `memory_write` embeds the new record immediately and compares it against everything already stored. If something scores above 0.65 the result carries a `similar` list naming it, and the agent is told to check whether this should have been a `memory_update` instead. The write still happens — a duplicate is a curation problem, not an error.
 
-This is the same comparison `memory_overlaps` does, moved to the moment it is actionable: after the fact, someone has to remember to run the check and then reconstruct why two records exist; at write time the agent still has the context to merge them. Writing also refreshes the record's vector, so the semantic layer no longer needs a manual `ai-memory-manage embed --index` to notice new records.
+This is the same comparison `memory_lint(overlaps=true)` does, moved to the moment it is actionable: after the fact, someone has to remember to run the check and then reconstruct why two records exist; at write time the agent still has the context to merge them. Writing also refreshes the record's vector, so the semantic layer no longer needs a manual `ai-memory-manage embed --index` to notice new records.
 
 ### Verified vs. updated
 ### Reading a long record without paying for all of it
@@ -326,7 +344,7 @@ A record with no headings behaves exactly as before. **Every partial response sa
 
 ### Verification stamps
 
-`memory_verify` stamps a record as *checked against reality, today*. That is a different fact from `updated`, and conflating them is what quietly rots a memory: `updated` says when the text last changed, so a record written once and never opened again is indistinguishable from one confirmed yesterday. Editing the content clears the stamp automatically — a confirmation must not outlive the text it vouched for; re-tagging does not, because it changes no claim.
+`verified=true` in `memory_update` or `memory_edit` stamps a record as *checked against reality, today*. That is a different fact from `updated`, and conflating them is what quietly rots a memory: `updated` says when the text last changed, so a record written once and never opened again is indistinguishable from one confirmed yesterday. Editing the content clears the stamp automatically — a confirmation must not outlive the text it vouched for; re-tagging does not, because it changes no claim.
 
 On connect, the server sends the memory protocol (editable on the admin web's AI instructions page) plus an index of record *names* (filtered by the agent's ACL) in the `instructions` field of the `initialize` response, so an agent knows what is stored without fetching everything. Detail is pulled on demand. The index is built at connection time — a record written now becomes visible in the next session.
 
@@ -444,7 +462,7 @@ A reminder is **not an alarm**. Nothing happens on the date by itself: the remin
 comes up the next time an agent connects to or uses the memory. It reaches the agent
 two ways, so it does not depend on how a particular client treats server instructions:
 in the block at the top of the instructions on connect, and as `reminders_due` on the
-next tool response (`memory_read`, the write tools, `memory_semantic_search`), each
+next tool response (`memory_read` and the write tools), each
 reminder at most once every 6 hours per agent. No calendar and no clock are needed on
 the client; the server decides what is due.
 
@@ -465,10 +483,10 @@ Leave reminders off in a memory whose content may be read aloud.
 A record can carry files — a wiring diagram, a photo of the finished case, a screenshot of an error that no longer reproduces. Content **and** metadata are encrypted like everything else (a filename gives away as much as a description), and they live as blobs in the same SQLite file, so "the whole memory is one file" stays true and the existing backup covers them with no extra work.
 
 ```
-memory_attach(namespace, name, file_path, description)   # from a local path
-memory_attachments(namespace, name)                      # metadata only, no bytes
-memory_attachment_get(namespace, name, attachment_id)    # writes it out, returns the PATH
-memory_detach(namespace, name, attachment_id)
+memory_attachments(namespace, name)                                  # metadata only, no bytes
+memory_attachments(namespace, name, add="/path", description="...")  # from a local path
+memory_attachments(namespace, name, get="id")                        # writes it out, returns the PATH
+memory_attachments(namespace, name, remove="id")
 ```
 
 `memory_edit(namespace, name, find, replace, expect=1)` exists for the same reason: a record over the full-read limit cannot be pulled into context, so fixing one renamed `[[link]]` or one wrong number in it had no safe route. It replaces exact text and **refuses to change anything if the occurrence count is not what the caller expected** — a blind replace across a record nobody has read is how a fix silently rewrites three other sentences.
@@ -480,7 +498,7 @@ In the admin web each record has an Attachments panel: upload, download, delete,
 Three decisions worth knowing:
 
 - **Paths are on the computer that runs the memory.** An agent on that computer can attach any file it names. An agent connecting from another one can attach only files from the `inbox` folder inside the attachments folder (Settings, Installation, shows where that is) and cannot choose where an attachment is written. To add a file from your own computer, use the record's page in the admin web.
-- **Agents get a path, never the bytes.** An image base64-encoded into a conversation can cost more context than every record in the store put together, and usually the agent only needs to know the file exists. `memory_attachment_get` writes it to `~/.cache/ai-memory/attachments` and hands back the path. That copy is not encrypted, so only the account running the memory can read it, and it is removed after a day (at the next start or the next read-out).
+- **Agents get a path, never the bytes.** An image base64-encoded into a conversation can cost more context than every record in the store put together, and usually the agent only needs to know the file exists. `memory_attachments(get=...)` writes it to `~/.cache/ai-memory/attachments` and hands back the path. That copy is not encrypted, so only the account running the memory can read it, and it is removed after a day (at the next start or the next read-out).
 - **Attachments inherit the record's visibility.** There is no separate ACL: a file that outlived its record's `share` restriction, or the record's deletion, would be a hole in the per-record permissions. Deleting a record deletes its files; **a move re-points them first**, or promoting a record to `shared` would silently throw its diagram away.
 - **Downloads are always `Content-Disposition: attachment` with `nosniff`.** An attachment is arbitrary user-supplied content; rendering an uploaded `.html` or `.svg` inline would run script in the admin session's origin.
 
@@ -603,7 +621,7 @@ Three design points worth knowing:
 - **Vectors are encrypted like the payloads.** An embedding is partially invertible, so a plaintext vector table beside an encrypted store would quietly undo the encryption. Per-record `share` restrictions reach the vectors too — a hidden record must not reappear as a similarity hit.
 - **Staleness is a hash of the embedded text, not a timestamp.** Timestamps here have second resolution, so an edit landing in the same second as the indexing pass used to slip through and leave a vector describing text that no longer existed.
 
-MCP tools: `memory_similar` (what else covers this ground — worth calling before writing a new record), `memory_search`, `memory_semantic_search`, `memory_overlaps`.
+MCP tools: `memory_search`, `memory_search(like=...)` for what else covers the ground of one record, `memory_lint(overlaps=true)` for pairs.
 
 ## Tests
 ```bash

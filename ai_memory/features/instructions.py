@@ -83,7 +83,7 @@ HOW TO USE IT
    approval first (new_tags); the server rejects unknown tags on purpose.
 5. Records are a point in time. Before relying on a stored fact that may have changed
    (versions, paths, service state), verify it, and when you have actually checked
-   one, say so with memory_verify so the next agent does not check it again."""
+   one, say so with memory_update(verified=true) so the next agent need not."""
 
 
 def _now() -> str:
