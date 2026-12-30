@@ -6,6 +6,11 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Added
+- The admin web speaks German, French, Polish, Spanish and Italian besides English and Czech.
+  Choose the language in the header. The new translations were made with AI and no native
+  speaker has checked them yet; corrections are welcome in Issues.
+
 ### Fixed
 - The graph no longer shrinks into a small clump in the middle after it opens. It fills the
   space, and the names of records do not cover each other.

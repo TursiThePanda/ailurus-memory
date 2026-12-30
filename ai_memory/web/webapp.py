@@ -87,6 +87,9 @@ nav{display:flex;gap:.2rem;flex:1;flex-wrap:wrap}
 nav a{color:var(--muted);padding:.38rem .75rem;border-radius:8px;font-weight:500}
 nav a:hover{background:var(--surface2);color:var(--fg);text-decoration:none}
 nav a.here{background:var(--surface2);color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent)}
+/* longer words than English and Czech: a little more room keeps the menu on one line */
+:root:not(:lang(en),:lang(cs)) header .in{max-width:1200px}
+:root:not(:lang(en),:lang(cs)) nav a{padding:.38rem .5rem}
 .subnav{display:flex;gap:.2rem;flex-wrap:wrap;margin:0 0 1.2rem;border-bottom:1px solid var(--border)}
 .subnav a{color:var(--muted);padding:.4rem .8rem;font-weight:500;border-bottom:2px solid transparent;
           margin-bottom:-1px}

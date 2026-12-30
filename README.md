@@ -87,7 +87,7 @@ Each AI tool remembers things its own way, and none of them share:
 
 What it does not protect against is in [SECURITY.md](SECURITY.md): while the memory is unlocked, whoever controls that machine can read it.
 
-The admin web is in English and Czech, in light or dark colours, or whichever your system uses.
+The admin web is in English, Czech, German, French, Polish, Spanish and Italian, in light or dark colours, or whichever your system uses.
 
 ## Install
 
@@ -158,7 +158,7 @@ docker build --target test -t ailurus-test .      # the image with the test suit
 
 - `ai_memory/core/` the encrypted store, keys and paths
 - `ai_memory/server/` the one-port app: MCP endpoint, network rules, TLS
-- `ai_memory/web/` the admin web and its English and Czech texts
+- `ai_memory/web/` the admin web and its texts in seven languages
 - `ai_memory/features/` search by meaning, backups, history timeline, upkeep, reminders
 - `ai_memory/desktop/` the first-run wizard, the tray and the passphrase dialog
 - `packaging/` the Windows installer, the macOS app and disk image, the portable archives and the Linux install script

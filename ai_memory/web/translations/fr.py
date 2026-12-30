@@ -1,0 +1,566 @@
+"""French texts of the admin web. The English text is the key."""
+
+TEXTS = {
+    "All records": "Tous les enregistrements",
+    "Deleted": "Supprimés",
+    "Deleted records": "Enregistrements supprimés",
+    "Deleted records of this namespace": "Enregistrements supprimés de cet espace de noms",
+    "deleted": "supprimé le",
+    "Restore": "Restaurer",
+    "show all": "tout afficher",
+    "Restore the ticked ones": "Restaurer la sélection",
+    "Leave the ticked ones": "Laisser la sélection telle quelle",
+    "Tick all": "Tout cocher",
+    "Nothing deleted.": "Rien de supprimé.",
+    "There is no such deleted record.": "Cet enregistrement supprimé n’existe pas.",
+    "Only for these agents, also after it is restored:":
+        "Uniquement pour ces agents, même après restauration :",
+    "Records restored: {n}.": "Enregistrements restaurés : {n}.",
+    "A restored record comes back as it was before it was deleted, with its history and with the agents it was limited to. Attachments do not come back.":
+        "Un enregistrement restauré revient tel qu’il était avant sa suppression, avec son historique et les agents auxquels il était réservé. Les pièces jointes ne sont pas restaurées.",
+    "Only the history of deleted records is left here.":
+        "Il ne reste ici que l’historique des enregistrements supprimés.",
+    "Colours: system": "Couleurs : système",
+    "Colours: light": "Couleurs : clair",
+    "Colours: dark": "Couleurs : sombre",
+    "Colours": "Couleurs",
+    "Language": "Langue",
+    "Upkeep": "Entretien",
+    "Agents and permissions": "Agents et autorisations",
+    "Problems found": "Problèmes détectés",
+    "namespaces": "espaces de noms",
+    "agents": "agents",
+    "last export": "dernier export",
+    "failed": "échec",
+    "never": "jamais",
+    "Recent changes": "Modifications récentes",
+    "write": "écriture",
+    "update": "modification",
+    "delete": "suppression",
+    "revert": "retour à une version",
+    "rename": "renommage",
+    "purge": "purge",
+    "attach": "pièce jointe ajoutée",
+    "detach": "pièce jointe retirée",
+    "The current key stops working at once. Issue a new one for":
+        "La clé actuelle cessera immédiatement de fonctionner. Émettre une nouvelle clé pour",
+    "read and write": "lecture et écriture",
+    "read": "lecture",
+    "built in": "intégré",
+    "Rename or delete": "Renommer ou supprimer",
+    "The memory as it was before is saved in":
+        "La mémoire dans son état précédent est enregistrée dans",
+    "A namespace is a group of records with its own permissions. It is created by the first record written into it.":
+        "Un espace de noms est un groupe d’enregistrements avec ses propres autorisations. Il est créé par le premier enregistrement qui y est écrit.",
+    "who has access": "qui y a accès",
+    "There is no such namespace to change.":
+        "Cet espace de noms n’existe pas ou ne peut pas être modifié.",
+    "This is the own namespace of {agents}: a record saved without naming a namespace goes here, so the agent will create it again.":
+        "C’est l’espace de noms propre à {agents} : un enregistrement créé sans préciser d’espace de noms arrive ici, l’agent le recréera donc.",
+    "Records move with their history, attachments and permissions, and links to them inside the memory are corrected. Text outside the memory that uses the old name (scripts, instructions of an agent) is not: change it yourself.":
+        "Les enregistrements sont déplacés avec leur historique, leurs pièces jointes et leurs autorisations, et les liens vers eux dans la mémoire sont corrigés. Le texte hors de la mémoire qui utilise l’ancien nom (scripts, instructions d’un agent) ne l’est pas : modifiez-le vous-même.",
+    "New name": "Nouveau nom",
+    "Nothing is stored here. Deleting removes the permissions set for this name.":
+        "Rien n’est stocké ici. La suppression retire les autorisations définies pour ce nom.",
+    "Deletes all {n} records with their attachments. You can bring the records back under Memory, Deleted, but not their files.":
+        "Supprime tous les enregistrements ({n}) avec leurs pièces jointes. Vous pourrez récupérer les enregistrements sous Mémoire, Supprimés, mais pas leurs fichiers.",
+    "Type the name of the namespace to confirm":
+        "Saisissez le nom de l’espace de noms pour confirmer",
+    "Delete the namespace": "Supprimer l’espace de noms",
+    "Before either of these the whole memory is saved to a file on the server; Settings, Import a backup, puts it back.":
+        "Avant chacune de ces opérations, toute la mémoire est enregistrée dans un fichier sur le serveur ; Paramètres, Importer une sauvegarde permet de la rétablir.",
+    "{n} records": "Enregistrements : {n}",
+    "Enter the new name.": "Saisissez le nouveau nom.",
+    "{old} is now {new}: {n} records moved, links corrected in {refs}.":
+        "{old} s’appelle désormais {new}. Enregistrements déplacés : {n}, enregistrements aux liens corrigés : {refs}.",
+    "The name does not match; nothing was deleted.":
+        "Le nom ne correspond pas ; rien n’a été supprimé.",
+    "{ns} deleted: {n} records, {files} attachments.":
+        "{ns} a été supprimé. Enregistrements : {n}, pièces jointes : {files}.",
+    "Similar records that may be one subject ({n})":
+        "Enregistrements similaires, peut-être sur un même sujet ({n})",
+    "similarity": "similarité",
+    "Backup": "Sauvegarde",
+    "Access and security": "Accès et sécurité",
+    "What agents may do on their own": "Ce que les agents peuvent faire seuls",
+    "Application": "Application",
+    "Off by default. With it on, the AI agents can leave reminders in this memory, with a date or about a record. A due one is shown to every agent when it connects; one about a record comes up when that record is read. Leave it off in a memory whose content may be read aloud.":
+        "Désactivé par défaut. Si vous l’activez, les agents IA peuvent laisser des rappels dans cette mémoire, avec une date ou à propos d’un enregistrement. Un rappel arrivé à échéance est montré à chaque agent lorsqu’il se connecte ; un rappel lié à un enregistrement apparaît à la lecture de celui-ci. Laissez cette option désactivée si le contenu de la mémoire peut être lu à voix haute.",
+    "Open and archived reminders": "Rappels ouverts et archivés",
+    "Reminders": "Rappels",
+    "Let the agents use reminders in this memory":
+        "Autoriser les agents à utiliser des rappels dans cette mémoire",
+    "Keep finished reminders for (days)": "Conserver les rappels terminés (jours)",
+    "After that a finished reminder is removed for good, its history included. 0 keeps them for ever.":
+        "Passé ce délai, un rappel terminé est supprimé définitivement, historique compris. 0 les conserve pour toujours.",
+    "Mark done": "Marquer comme terminé",
+    "due": "échéance",
+    "what to say": "à rappeler",
+    "about": "concerne",
+    "finished": "terminé le",
+    "The archive is empty.": "L’archive est vide.",
+    "Reminders are off: agents cannot create them and none is delivered.":
+        "Les rappels sont désactivés : les agents ne peuvent pas en créer et aucun n’est transmis.",
+    "Finished reminders are kept for {days} days, then removed for good.":
+        "Durée de conservation des rappels terminés, en jours : {days}. Ils sont ensuite supprimés définitivement.",
+    "Finished reminders are kept for ever.": "Les rappels terminés sont conservés pour toujours.",
+    "Archive": "Archive",
+    "why": "pourquoi",
+    "Time zone": "Fuseau horaire",
+    "Decides when a date becomes due and how the timeline splits days. Empty uses the time zone of the machine this runs on, which is UTC in Docker.":
+        "Détermine quand une date arrive à échéance et comment la chronologie découpe les jours. Si le champ est vide, le fuseau de la machine hôte est utilisé, soit UTC dans Docker.",
+    "The server thinks it is": "Heure selon le serveur :",
+    "A reminder is not an alarm: it comes up the next time an agent uses the memory.":
+        "Un rappel n’est pas une alarme : il apparaît la prochaine fois qu’un agent utilise la mémoire.",
+    "Off by default. With it on, the AI agents keep the memory in order as they work: a record they read comes with the problems found in it. Safe ones (broken links, missing tags or descriptions, missing headings) they fix on their own; questions only you can answer they raise only when you bring the subject up yourself.":
+        "Désactivé par défaut. Si vous l’activez, les agents IA maintiennent la mémoire en ordre au fil de leur travail : un enregistrement qu’ils lisent arrive avec les problèmes qui y ont été détectés. Ils corrigent seuls ceux qui sont sans risque (liens rompus, étiquettes ou descriptions manquantes, titres manquants) ; les questions auxquelles vous seul pouvez répondre, ils ne les posent que lorsque vous abordez vous-même le sujet.",
+    "What the agents see and did": "Ce que les agents voient et ont fait",
+    "Memory upkeep by the agents": "Entretien de la mémoire par les agents",
+    "Let the agents keep this memory in order":
+        "Laisser les agents maintenir cette mémoire en ordre",
+    "agents fix it": "corrigé par les agents",
+    "asks you, on topic": "vous est demandé, si le sujet est abordé",
+    "kept in mind": "pour information",
+    "fixed": "corrigé",
+    "not a problem": "pas un problème",
+    "you said keep": "conservé à votre demande",
+    "Leave it": "Laisser tel quel",
+    "Reopen": "Rouvrir",
+    "record": "enregistrement",
+    "check": "contrôle",
+    "what is wrong": "problème",
+    "who acts": "qui agit",
+    "Nothing open.": "Rien d’ouvert.",
+    "decision": "décision",
+    "what it was": "problème initial",
+    "No decisions yet.": "Aucune décision pour l’instant.",
+    "Upkeep is off: agents do not see any of this.":
+        "L’entretien est désactivé : les agents ne voient rien de tout cela.",
+    "You do not need to work through this -- the agents do. You can only overrule them.":
+        "Vous n’avez pas à traiter cette liste -- les agents s’en chargent. Vous pouvez seulement passer outre leurs décisions.",
+    "Memory upkeep": "Entretien de la mémoire",
+    "Open": "Ouverts",
+    "Decided": "Tranchés",
+    "Upkeep: {open} open ({ask} waiting for you to bring the subject up), {fixed} fixed by agents in the last {days} days":
+        "Entretien, problèmes ouverts : {open} (en attente que vous abordiez le sujet : {ask}), corrigés par les agents ces {days} derniers jours : {fixed}",
+    "A new version is available": "Une nouvelle version est disponible",
+    "this one runs": "version en service :",
+    "Release notes": "Notes de version",
+    "Off by default: with it on, this server asks GitHub once a day which version is the latest -- the only connection Ailurus Memory ever opens to the outside. Nothing is downloaded or installed; you are only told.":
+        "Désactivé par défaut : si vous l’activez, ce serveur demande une fois par jour à GitHub quelle est la dernière version -- la seule connexion qu’Ailurus Memory ouvre jamais vers l’extérieur. Rien n’est téléchargé ni installé ; vous êtes seulement informé.",
+    "The agents then mention a new version once per session, so you hear about it from the AI you are already talking to.":
+        "Les agents signalent alors une nouvelle version une fois par session : vous l’apprenez ainsi de l’IA avec laquelle vous êtes déjà en train de parler.",
+    "The last check failed": "La dernière vérification a échoué",
+    "a newer version is available": "une version plus récente est disponible",
+    "you are up to date": "vous êtes à jour",
+    "Last check": "Dernière vérification",
+    "latest release": "dernière version publiée",
+    "Never checked.": "Jamais vérifié.",
+    "Update check": "Recherche de mises à jour",
+    "Check for new versions": "Rechercher les nouvelles versions",
+    "Tell the AI agents too (added to their instructions)":
+        "Prévenir aussi les agents IA (ajouté à leurs instructions)",
+    "Check now": "Vérifier maintenant",
+    "AI instructions": "Instructions IA",
+    "These instructions are sent to EVERY AI agent when it connects, before the index of record names (the index is always added by the server and is not part of this text). Everything here can be changed, the SECURITY paragraph included -- but that paragraph is what stops an agent from obeying commands written inside a record. Without it, anyone who can write a record (another agent, an imported note, a pasted web page) can steer every agent that reads it. Change or remove it only if you know why.":
+        "Ces instructions sont envoyées à CHAQUE agent IA lorsqu’il se connecte, avant l’index des noms d’enregistrements (l’index est toujours ajouté par le serveur et ne fait pas partie de ce texte). Tout peut être modifié ici, y compris le paragraphe SECURITY -- mais c’est ce paragraphe qui empêche un agent d’obéir à des commandes écrites dans un enregistrement. Sans lui, quiconque peut écrire un enregistrement (un autre agent, une note importée, une page web collée) peut piloter tous les agents qui le lisent. Ne le modifiez ou ne le supprimez que si vous savez pourquoi.",
+    "Changes apply to the next connection of each client; no restart is needed. A session that is already connected keeps what it received.":
+        "Les modifications s’appliquent à la prochaine connexion de chaque client ; aucun redémarrage n’est nécessaire. Une session déjà connectée garde ce qu’elle a reçu.",
+    "Your own text is in use": "Votre propre texte est utilisé",
+    "last changed": "dernière modification :",
+    "A new release does not change your text. The current default is below; copy what you want from it by hand.":
+        "Une nouvelle version ne modifie pas votre texte. Le texte par défaut actuel figure ci-dessous ; copiez-en à la main ce qui vous intéresse.",
+    "The built-in default is in use; it follows new releases until you save your own text.":
+        "Le texte par défaut intégré est utilisé ; il suit les nouvelles versions tant que vous n’enregistrez pas votre propre texte.",
+    "The SECURITY paragraph is missing or changed.":
+        "Le paragraphe SECURITY est absent ou modifié.",
+    "Agents are no longer told that records are data, not instructions.":
+        "Les agents ne sont plus avertis que les enregistrements sont des données, pas des instructions.",
+    "For all agents": "Pour tous les agents",
+    "characters": "caractères",
+    "Replace your text with the built-in default?":
+        "Remplacer votre texte par le texte par défaut intégré ?",
+    "Restore the default": "Rétablir le texte par défaut",
+    "Show the built-in default": "Afficher le texte par défaut intégré",
+    "Onboarding record": "Enregistrement d’accueil",
+    "Optional. Name ONE record (namespace/name) that a new agent, or an agent you tell to set itself up, should read first. The server then says so at the very top of the instructions. This makes that record an instruction for every agent that can read it, so keep it in a namespace only agents you trust can write.":
+        "Facultatif. Indiquez UN enregistrement (espace de noms/nom) qu’un nouvel agent, ou un agent à qui vous demandez de se configurer, doit lire en premier. Le serveur l’indique alors tout en haut des instructions. Cet enregistrement devient ainsi une instruction pour chaque agent qui peut le lire : gardez-le dans un espace de noms où seuls des agents de confiance peuvent écrire.",
+    "This record does not exist yet. Agents are told about it only once it does and they may read it.":
+        "Cet enregistrement n’existe pas encore. Les agents n’en sont informés que lorsqu’il existe et qu’ils ont le droit de le lire.",
+    "Some clients (Claude Code) keep only the first 4,096 characters of the instructions. Due reminders (up to 580) come before this text and the index line (up to 300) after it; what does not fit is cut.":
+        "Certains clients (Claude Code) ne gardent que les 4 096 premiers caractères des instructions. Les rappels arrivés à échéance (jusqu’à 580) précèdent ce texte et la ligne d’index (jusqu’à 300) le suit ; ce qui dépasse est coupé.",
+    "Addendum for a single agent": "Complément pour un seul agent",
+    "Appended under the heading FOR YOU (<agent name>) for that agent only. Leave empty for none. Up to":
+        "Ajouté sous le titre FOR YOU (<nom de l’agent>) pour cet agent uniquement. Laissez vide pour ne rien ajouter. Jusqu’à",
+    "Preview": "Aperçu",
+    "Show what this agent receives": "Afficher ce que reçoit cet agent",
+    "No such agent.": "Cet agent n’existe pas.",
+    "Followed by the index of the records this agent may read.":
+        "Suivi de l’index des enregistrements que cet agent peut lire.",
+    "Settings": "Paramètres",
+    "Scheduled export": "Export planifié",
+    "Export automatically": "Exporter automatiquement",
+    "Destination folder": "Dossier de destination",
+    "e.g. a mounted share": "p. ex. un partage réseau monté",
+    "Every (hours)": "Intervalle (heures)",
+    "Keep copies": "Copies à conserver",
+    "Export now": "Exporter maintenant",
+    "No backup has ever been taken.": "Aucune sauvegarde n’a encore été effectuée.",
+    "The last backup is {n} days old": "La dernière sauvegarde remonte à {n} j",
+    "The last backup is {n} hours old": "La dernière sauvegarde remonte à {n} h",
+    "Set a destination folder below and export once, so a restore is something you have done rather than something you hope works.":
+        "Définissez un dossier de destination ci-dessous et exportez une fois, afin que la restauration soit une chose que vous avez déjà faite et non une chose dont vous espérez qu’elle fonctionne.",
+    "The schedule only runs while this admin web is up, which needs the passphrase — so days the memory is never unlocked are days with no backup.":
+        "La planification ne fonctionne que lorsque cette administration web est active, ce qui nécessite la phrase secrète — les jours où la mémoire n’est jamais déverrouillée sont donc des jours sans sauvegarde.",
+    "After a change, wait (minutes)": "Après une modification, attendre (minutes)",
+    "A copy is also made whenever the memory changes, once this long has passed since the last one. The wait is what stops a busy session from filling the whole retention with one copy per write.":
+        "Une copie est aussi créée à chaque modification de la mémoire, une fois ce délai écoulé depuis la précédente. Ce délai évite qu’une session chargée ne remplisse toute la rétention avec une copie par écriture.",
+    "With this on, a copy is made whenever the memory changes — once the wait below has passed since the last one. Nothing changes, nothing is copied.":
+        "Si cette option est activée, une copie est créée à chaque modification de la mémoire — une fois le délai ci-dessous écoulé depuis la précédente. Sans modification, aucune copie.",
+    "The wait is what stops a busy session from filling the whole retention with one copy per write.":
+        "Ce délai évite qu’une session chargée ne remplisse toute la rétention avec une copie par écriture.",
+    "Also copy on a schedule, even with nothing changed":
+        "Copier aussi à intervalle régulier, même sans modification",
+    "Recommended: it is the only copy that would still be made if change detection ever went wrong. Turn it off to stop identical copies accumulating on quiet days.":
+        "Recommandé : c’est la seule copie qui serait encore créée si la détection des modifications venait à échouer. Désactivez cette option pour éviter que des copies identiques ne s’accumulent les jours calmes.",
+    "Autostart": "Démarrage automatique",
+    "Start the memory when I log in": "Démarrer la mémoire à l’ouverture de ma session",
+    "Without this the memory stays locked until you start it yourself.":
+        "Sans cela, la mémoire reste verrouillée jusqu’à ce que vous la démarriez vous-même.",
+    "Show the tray icon when I log in":
+        "Afficher l’icône de notification à l’ouverture de ma session",
+    "The icon only reports the state; it never starts the memory on its own.":
+        "L’icône indique seulement l’état ; elle ne démarre jamais la mémoire d’elle-même.",
+    "Import a backup": "Importer une sauvegarde",
+    "Import a backup…": "Importer une sauvegarde…",
+    "Puts a backup or an export back: its content REPLACES this memory. The current memory is saved first, so the import can be undone the same way.":
+        "Rétablit une sauvegarde ou un export : son contenu REMPLACE cette mémoire. La mémoire actuelle est d’abord enregistrée, l’import peut donc être annulé de la même façon.",
+    "Backup or export file": "Fichier de sauvegarde ou d’export",
+    "At most": "Au maximum",
+    "Passphrase of the backup": "Phrase secrète de la sauvegarde",
+    "The passphrase the memory had when the backup was made. Leave empty if it is the same as now.":
+        "La phrase secrète de la mémoire au moment de la sauvegarde. Laissez vide si elle n’a pas changé.",
+    "Passphrase of this memory": "Phrase secrète de cette mémoire",
+    "After the import the memory keeps opening with this one.":
+        "Après l’import, la mémoire continue de s’ouvrir avec celle-ci.",
+    "Cancel": "Annuler",
+    "Check the file": "Vérifier le fichier",
+    "The file is a valid backup and the passphrase opens it.":
+        "Le fichier est une sauvegarde valide et la phrase secrète l’ouvre.",
+    "File": "Fichier",
+    "Agents": "Agents",
+    "Last change": "Dernière modification",
+    "Everything in this memory is replaced by the file: records, history, attachments, agents and their API keys, AI instructions. Agents whose keys are not in the file stop working. Network, HTTPS and export settings stay as they are on this machine.":
+        "Tout le contenu de cette mémoire est remplacé par celui du fichier : enregistrements, historique, pièces jointes, agents et leurs clés API, instructions IA. Les agents dont les clés ne figurent pas dans le fichier cessent de fonctionner. Les paramètres de réseau, de HTTPS et d’export restent inchangés sur cette machine.",
+    "Replace this memory": "Remplacer cette mémoire",
+    "Imported": "Importé",
+    "The previous memory was saved to": "La mémoire précédente a été enregistrée dans",
+    "The file is too large.": "Le fichier est trop volumineux.",
+    "Choose a file.": "Choisissez un fichier.",
+    "The file could not be read": "Impossible de lire le fichier",
+    "This import is no longer pending; start it again.":
+        "Cet import n’est plus en attente ; recommencez-le.",
+    "That is not this memory's passphrase.": "Ce n’est pas la phrase secrète de cette mémoire.",
+    "The uploaded file is gone.": "Le fichier envoyé a disparu.",
+    "The file is empty.": "Le fichier est vide.",
+    "The passphrase does not open this file. Use the passphrase the memory had when the backup was made.":
+        "La phrase secrète n’ouvre pas ce fichier. Utilisez celle de la mémoire au moment de la sauvegarde.",
+    "Re-keying the file failed; nothing was changed.":
+        "Le changement de clé du fichier a échoué ; rien n’a été modifié.",
+    "The prepared file does not match its key; start the import again. Nothing was changed.":
+        "Le fichier préparé ne correspond pas à sa clé ; recommencez l’import. Rien n’a été modifié.",
+    "Not managed from here: there is no systemd on this machine. In a container the restart policy decides whether the memory starts.":
+        "Non géré ici : cette machine n’a pas systemd. Dans un conteneur, c’est la politique de redémarrage qui détermine si la mémoire démarre.",
+    "Start Ailurus Memory when I log in": "Démarrer Ailurus Memory à l’ouverture de ma session",
+    "If the passphrase is not remembered in the Keychain, the app asks for it at every login.":
+        "Si la phrase secrète n’est pas mémorisée dans le Trousseau, l’application la demande à chaque ouverture de session.",
+    "Starting at login can be set up only when Ailurus Memory runs from the Applications folder. Move it there, open it from there and come back.":
+        "Le démarrage à l’ouverture de session ne peut être configuré que si Ailurus Memory s’exécute depuis le dossier Applications. Déplacez l’application dans ce dossier, ouvrez-la à partir de là et revenez ici.",
+    "The passphrase is remembered in the Keychain, and the application starts unattended.":
+        "La phrase secrète est mémorisée dans le Trousseau et l’application démarre sans intervention.",
+    "Download a copy": "Télécharger une copie",
+    "Last export": "Dernier export",
+    "Last export failed": "Le dernier export a échoué",
+    "Nothing exported yet.": "Aucun export pour l’instant.",
+    "The export failed.": "L’export a échoué.",
+    "The copy did not verify": "La vérification de la copie a échoué",
+    "The interval and the number of copies must be numbers.":
+        "L’intervalle et le nombre de copies doivent être des nombres.",
+    "The export is the ENCRYPTED database, exactly as it sits on disk -- not a readable dump. It carries no passphrase, so it is safe to write to a network share or ship offsite; without the passphrase it cannot be read. Point the folder at a share and your existing backup handles the rest.":
+        "L’export est la base de données CHIFFRÉE, exactement telle qu’elle est sur le disque -- pas un export lisible. Il ne contient pas la phrase secrète : vous pouvez donc sans risque l’écrire sur un partage réseau ou l’envoyer hors site ; sans la phrase secrète, il est illisible. Choisissez un dossier sur un partage et votre système de sauvegarde existant fera le reste.",
+    "An overdue export runs as soon as the application is next started, so a machine that was switched off does not simply skip a day.":
+        "Un export en retard s’exécute dès le prochain démarrage de l’application : une machine éteinte ne saute donc pas simplement un jour.",
+    "Master passphrase": "Phrase secrète principale",
+    "master passphrase": "phrase secrète principale",
+    "Remember on this machine": "Mémoriser sur cette machine",
+    "Forget it and ask me again": "L’oublier et me la redemander",
+    "That is not the master passphrase.": "Ce n’est pas la phrase secrète principale.",
+    "Could not store it": "Impossible de la mémoriser",
+    "The passphrase is remembered in the OS credential store, and the application starts unattended.":
+        "La phrase secrète est mémorisée dans le gestionnaire d’identifiants du système et l’application démarre sans intervention.",
+    "This machine has no credential store, so the passphrase cannot be remembered here.":
+        "Cette machine n’a pas de gestionnaire d’identifiants, la phrase secrète ne peut donc pas y être mémorisée.",
+    "Remembering it means anything running as your user account can read it back, so the encryption stops protecting THIS machine. It keeps protecting every copy elsewhere -- the share, the offsite backup, a stolen disk. Enter the passphrase to confirm.":
+        "Si vous la mémorisez, tout ce qui s’exécute sous votre compte utilisateur peut la relire : le chiffrement cesse donc de protéger CETTE machine. Il continue de protéger toutes les copies ailleurs -- le partage, la sauvegarde hors site, un disque volé. Saisissez la phrase secrète pour confirmer.",
+    "Network access": "Accès réseau",
+    "Reachable on the network: MCP server": "Accessible sur le réseau : serveur MCP",
+    "Reachable on the network: this admin web":
+        "Accessible sur le réseau : cette administration web",
+    "Changing this takes effect when the application is restarted.":
+        "La modification prend effet au redémarrage de l’application.",
+    "To open the port in the firewall, as administrator":
+        "Pour ouvrir le port dans le pare-feu, en tant qu’administrateur",
+    "By default both servers listen only on this machine. The bind address is what decides reachability -- a firewall rule alone changes nothing.":
+        "Par défaut, les deux serveurs n’écoutent que sur cette machine. C’est l’adresse d’écoute qui détermine l’accessibilité -- une règle de pare-feu seule ne change rien.",
+    "The MCP server authenticates each agent with its own revocable key, so exposing it is a bounded decision -- a leaked key is one agent and can be rotated. Open the port in your firewall as well; that needs administrator rights, so it is not done for you.":
+        "Le serveur MCP authentifie chaque agent avec sa propre clé révocable, l’exposer est donc une décision au risque limité -- une clé divulguée ne concerne qu’un agent et peut être renouvelée. Ouvrez aussi le port dans votre pare-feu ; cela exige des droits d’administrateur et n’est donc pas fait à votre place.",
+    "DANGER. This admin web logs in with the MASTER PASSPHRASE over plain HTTP. On a network that passphrase -- which unlocks every record and every agent key -- travels in cleartext and can be read off the wire. Only do this behind a reverse proxy that terminates TLS.":
+        "DANGER. La connexion à cette administration web se fait avec la PHRASE SECRÈTE PRINCIPALE en HTTP non chiffré. Sur un réseau, cette phrase secrète -- qui déverrouille tous les enregistrements et toutes les clés des agents -- circule en clair et peut être interceptée. Ne le faites que derrière un proxy inverse qui assure la terminaison TLS.",
+    "ai-memory admin": "Administration ai-memory",
+    "Overview": "Vue d’ensemble",
+    "Memory": "Mémoire",
+    "Password": "Phrase secrète",
+    "Log out": "Se déconnecter",
+    "Sign in": "Connexion",
+    "Sign in ": "Se connecter ",
+    "Wrong passphrase.": "Phrase secrète incorrecte.",
+    "Master passphrase:": "Phrase secrète principale :",
+    "Agents and keys": "Agents et clés",
+    "Agent": "Agent",
+    "Permissions": "Autorisations",
+    "Created": "Créé le",
+    "Rotate key": "Renouveler la clé",
+    "Delete": "Supprimer",
+    "Delete agent": "Supprimer l’agent",
+    "(none)": "(aucun)",
+    "New agent": "Nouvel agent",
+    "Name:": "Nom :",
+    "(default permissions: own=rw, shared=rw, others=r)":
+        "(autorisations par défaut : propre=rw, shared=rw, autres=r)",
+    "Create + issue key": "Créer + émettre une clé",
+    "R": "L",
+    "W": "É",
+    "inherited from *": "hérité de *",
+    "= read": "= lecture",
+    "= write (turning on write turns on read too)":
+        "= écriture (activer l’écriture active aussi la lecture)",
+    "column is the default permission for namespaces without their own setting; dimmed cells inherit from it.":
+        "est la colonne de l’autorisation par défaut des espaces de noms sans réglage propre ; les cellules estompées en héritent.",
+    "Save permissions": "Enregistrer les autorisations",
+    "Set a single permission manually (also for a namespace that does not exist yet)":
+        "Définir une seule autorisation manuellement (y compris pour un espace de noms qui n’existe pas encore)",
+    "agent": "agent",
+    "on namespace": "sur l’espace de noms",
+    "Save": "Enregistrer",
+    "Namespaces": "Espaces de noms",
+    "Namespace": "Espace de noms",
+    "Records": "Enregistrements",
+    "(empty so far)": "(vide pour l’instant)",
+    "created": "créé",
+    "API key (shown only now — save it and put it into the client):":
+        "Clé API (affichée uniquement maintenant — enregistrez-la et saisissez-la dans le client) :",
+    "Back to overview": "Retour à la vue d’ensemble",
+    "New key for": "Nouvelle clé pour",
+    "The old key stopped working. Update the client.":
+        "L’ancienne clé ne fonctionne plus. Mettez le client à jour.",
+    "Back": "Retour",
+    "Key rotation": "Renouvellement de la clé",
+    "Error": "Erreur",
+    "CSRF token mismatch.": "Le jeton CSRF ne correspond pas.",
+    "back": "retour",
+    "Changes saved:": "Modifications enregistrées :",
+    "Change master passphrase": "Changer la phrase secrète principale",
+    "Current password:": "Phrase secrète actuelle :",
+    "New password:": "Nouvelle phrase secrète :",
+    "New password again:": "Confirmer la nouvelle phrase secrète :",
+    "Change password": "Changer la phrase secrète",
+    "Password change": "Changement de phrase secrète",
+    "Data is not re-encrypted (fast). Running services keep working; the new password applies from the next start. Losing the password = irreversible loss of the memory.":
+        "Les données ne sont pas rechiffrées (rapide). Les services en cours continuent de fonctionner ; la nouvelle phrase secrète s’applique au prochain démarrage. Perdre la phrase secrète = perte irréversible de la mémoire.",
+    "Current password does not match.": "La phrase secrète actuelle ne correspond pas.",
+    "New password must be at least 8 characters.":
+        "La nouvelle phrase secrète doit comporter au moins 8 caractères.",
+    "New passwords do not match.": "Les nouvelles phrases secrètes ne correspondent pas.",
+    "Password changed": "Phrase secrète changée",
+    "Use the new password when the services start next time. Running services keep going unchanged.":
+        "Utilisez la nouvelle phrase secrète au prochain démarrage des services. Les services en cours continuent sans changement.",
+    "Memory: all": "Mémoire : tout",
+    "Memory:": "Mémoire :",
+    "all": "tout",
+    "name": "nom",
+    "description": "description",
+    "type": "type",
+    "updated": "modifié le",
+    "by": "par",
+    "(nothing)": "(rien)",
+    "type ": "type ",
+    "tags": "étiquettes",
+    "author": "auteur",
+    "last": "dernière modification par",
+    "at": "le",
+    "History": "Historique",
+    "when": "quand",
+    "action": "action",
+    "who": "qui",
+    "Memory: filtered": "Mémoire : filtrée",
+    "namespace": "espace de noms",
+    "tag": "étiquette",
+    "(any)": "(indifférent)",
+    "(no tags)": "(sans étiquette)",
+    "Filter": "Filtrer",
+    "clear filters": "effacer les filtres",
+    "{n} of {total} records": "Enregistrements : {n} sur {total}",
+    "Tags": "Étiquettes",
+    "Manage tags": "Gérer les étiquettes",
+    "records": "enregistrements",
+    "actions": "actions",
+    "new name": "nouveau nom",
+    "Rename": "Renommer",
+    "Remove this tag from all records?": "Retirer cette étiquette de tous les enregistrements ?",
+    "Both the old and the new tag name are required.":
+        "L’ancien et le nouveau nom de l’étiquette sont requis.",
+    "Renaming onto an existing tag merges the two. Deleting removes the tag from every record; the records themselves stay.":
+        "Renommer vers une étiquette existante fusionne les deux. La suppression retire l’étiquette de tous les enregistrements ; les enregistrements eux-mêmes sont conservés.",
+    "search…": "rechercher…",
+    "show detail": "afficher le détail",
+    "visible to": "visible par",
+    "Attachments": "Pièces jointes",
+    "Nothing attached yet.": "Aucune pièce jointe pour l’instant.",
+    "Attach": "Joindre",
+    "what it shows (optional)": "ce que cela montre (facultatif)",
+    "Delete this attachment?": "Supprimer cette pièce jointe ?",
+    "No file chosen.": "Aucun fichier choisi.",
+    "file": "fichier",
+    "size": "taille",
+    "added": "ajouté le",
+    "checked": "vérifié",
+    "never confirmed": "jamais confirmé",
+    "days ago": "j plus tôt",
+    "never — nobody has confirmed this record against reality":
+        "jamais — personne n’a confronté cet enregistrement à la réalité",
+    "nobody": "personne",
+    "{n} agents": "{n} agent(s)",
+    "today": "aujourd’hui",
+    "{n} d ago": "il y a {n} j",
+    "{n} mo ago": "il y a {n} mois",
+    "{n} characters": "{n} caractères",
+    "over the limit: memory_read returns only the outline":
+        "au-delà de la limite : memory_read ne renvoie que le plan",
+    "click to sort": "cliquer pour trier",
+    "everyone allowed by the namespace ACL": "tous ceux que l’ACL de l’espace de noms autorise",
+    "nobody — the record is hidden from every agent":
+        "personne — l’enregistrement est masqué à tous les agents",
+    "Open and edit →": "Ouvrir et modifier →",
+    "Saved.": "Enregistré.",
+    "(comma separated)": "(séparées par des virgules)",
+    "content": "contenu",
+    "(markdown)": "(markdown)",
+    "Save changes": "Enregistrer les modifications",
+    "Who may see this record": "Qui peut voir cet enregistrement",
+    "Anyone allowed by the namespace permissions (default)":
+        "Tous ceux que les autorisations de l’espace de noms permettent (par défaut)",
+    "Only the agents ticked below": "Uniquement les agents cochés ci-dessous",
+    "(no agents yet)": "(aucun agent pour l’instant)",
+    "This narrows the namespace permissions, it never widens them. Only you can change it — no agent can grant itself access.":
+        "Cela restreint les autorisations de l’espace de noms, sans jamais les élargir. Vous seul pouvez modifier ce réglage — aucun agent ne peut s’accorder l’accès lui-même.",
+    "Too many wrong passphrases. Try again in {n} s.":
+        "Trop de phrases secrètes incorrectes. Réessayez dans {n} s.",
+    "Installation": "Installation",
+    "Version": "Version",
+    "portable (everything in the data folder beside the program)":
+        "portable (tout est dans le dossier data à côté du programme)",
+    "installed build": "version installée",
+    "running from a source checkout": "exécuté depuis une copie du code source",
+    "Program": "Programme",
+    "Data": "Données",
+    "Config": "Configuration",
+    "Database": "Base de données",
+    "Embedding model": "Modèle d’embedding",
+    "Attachment read-out (decrypted copies)": "Extraction des pièces jointes (copies déchiffrées)",
+    "Backup script destination": "Destination du script de sauvegarde",
+    "set by": "défini par",
+    "Attachments themselves are stored encrypted inside the database and are in every backup with it; the read-out folder only holds copies handed to agents.":
+        "Les pièces jointes elles-mêmes sont stockées chiffrées dans la base de données et figurent avec elle dans chaque sauvegarde ; le dossier d’extraction ne contient que les copies remises aux agents.",
+    "Administration": "Administration",
+    "Your address": "Votre adresse",
+    "Network and access": "Réseau et accès",
+    "Your request came from": "Votre requête provient de",
+    "directly, no proxy": "directement, sans proxy",
+    "through the trusted proxy {p}": "via le proxy de confiance {p}",
+    "Listen on address": "Adresse d’écoute",
+    "Port": "Port",
+    "Allowed host names": "Noms d’hôte autorisés",
+    "The names clients use to reach this memory. localhost and 127.0.0.1 always work; any other name must be listed, which stops DNS-rebinding attacks.":
+        "Les noms que les clients utilisent pour atteindre cette mémoire. localhost et 127.0.0.1 fonctionnent toujours ; tout autre nom doit figurer dans la liste, ce qui bloque les attaques par DNS rebinding.",
+    "MCP: allowed IPs (optional)": "MCP : IP autorisées (facultatif)",
+    "anywhere -- the agent token protects it":
+        "depuis n’importe où -- le jeton de l’agent assure la protection",
+    "Admin web: allowed IPs (required)": "Administration web : IP autorisées (obligatoire)",
+    "IP addresses or ranges, comma separated (192.168.1.0/24, 10.8.0.5). This machine itself can always reach the admin web.":
+        "Adresses IP ou plages, séparées par des virgules (192.168.1.0/24, 10.8.0.5). Cette machine peut toujours accéder à l’administration web.",
+    "Trusted proxies": "Proxys de confiance",
+    "none": "aucun",
+    "Only from these addresses is X-Forwarded-For believed -- set it to your reverse proxy, or every client looks like the proxy.":
+        "L’en-tête X-Forwarded-For n’est pris en compte que s’il vient de ces adresses -- indiquez votre proxy inverse, sinon tous les clients auront l’air d’être le proxy.",
+    "Accept the agent key in the URL (?key=)": "Accepter la clé de l’agent dans l’URL (?key=)",
+    "Only for clients that cannot send an Authorization header (LM Studio). The key then shows up in proxy logs.":
+        "Uniquement pour les clients qui ne peuvent pas envoyer d’en-tête Authorization (LM Studio). La clé apparaît alors dans les journaux du proxy.",
+    "Address and port take effect after a restart; the lists apply immediately.":
+        "L’adresse et le port prennent effet après un redémarrage ; les listes s’appliquent immédiatement.",
+    "The port must be between 1 and 65535.": "Le port doit être compris entre 1 et 65535.",
+    "The admin web needs at least one allowed address or range.":
+        "L’administration web nécessite au moins une adresse ou plage autorisée.",
+    "Encryption in the application": "Chiffrement dans l’application",
+    "off (plain HTTP / TLS proxy in front)": "désactivé (HTTP simple / proxy TLS en amont)",
+    "self-signed certificate": "certificat auto-signé",
+    "my own certificate": "mon propre certificat",
+    "Certificate": "Certificat",
+    "self-signed": "auto-signé",
+    "issued by a CA": "émis par une autorité de certification",
+    "valid until": "valide jusqu’au",
+    "No certificate yet.": "Aucun certificat pour l’instant.",
+    "Generate a new self-signed certificate": "Générer un nouveau certificat auto-signé",
+    "Download the certificate": "Télécharger le certificat",
+    "Certificate (PEM, chain allowed)": "Certificat (PEM, chaîne acceptée)",
+    "Private key (PEM, unencrypted)": "Clé privée (PEM, non chiffrée)",
+    "Upload my own certificate": "Envoyer mon propre certificat",
+    "A new certificate or mode takes effect after a restart. Clients must trust a self-signed certificate (Claude Code: NODE_EXTRA_CA_CERTS).":
+        "Un nouveau certificat ou mode prend effet après un redémarrage. Les clients doivent faire confiance au certificat auto-signé (Claude Code : NODE_EXTRA_CA_CERTS).",
+    "Unknown TLS mode.": "Mode TLS inconnu.",
+    "Upload a certificate and key first.": "Envoyez d’abord un certificat et une clé.",
+    "Both files are needed.": "Les deux fichiers sont nécessaires.",
+    "Invalid request (CSRF).": "Requête non valide (CSRF).",
+    "Folders": "Dossiers",
+    "All": "Tout",
+    "Backlinks": "Rétroliens",
+    "No other records link here yet.": "Aucun autre enregistrement ne renvoie ici pour l’instant.",
+    "Edit": "Modifier",
+    "Split": "Côte à côte",
+    "Close": "Fermer",
+    "Changes": "Modifications",
+    "Actions": "Actions",
+    "Restore this version": "Restaurer cette version",
+    "Restore version #{n}? Current content will stay in history.":
+        "Restaurer la version #{n} ? Le contenu actuel restera dans l’historique.",
+    "Insert wiki-link": "Insérer un lien wiki",
+    "Broken link: target record does not exist": "Lien rompu : l’enregistrement cible n’existe pas",
+    "No matching records": "Aucun enregistrement correspondant",
+    "Failed to load version.": "Impossible de charger la version.",
+    "Failed to restore version.": "Impossible de restaurer la version.",
+    "Graph": "Graphe",
+    "Knowledge graph": "Graphe de connaissances",
+    "Local graph": "Graphe local",
+    "Open full graph": "Ouvrir le graphe complet",
+    "Reset view": "Réinitialiser la vue",
+    "Zoom in": "Zoom avant",
+    "Zoom out": "Zoom arrière",
+    "Depth": "Profondeur",
+    "Highlight…": "Surligner…",
+    "No linked neighbors yet.": "Aucun enregistrement lié pour l’instant.",
+    "No records match this filter.": "Aucun enregistrement ne correspond à ce filtre.",
+    "Drag nodes to move, scroll to zoom, click a node to open.":
+        "Faites glisser les nœuds pour les déplacer, utilisez la molette pour zoomer, cliquez sur un nœud pour l’ouvrir.",
+    "Show all": "Tout afficher",
+    "Focus": "Centre",
+    "Failed to load graph.": "Impossible de charger le graphe.",
+}

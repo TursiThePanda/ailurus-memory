@@ -1,15 +1,21 @@
 """Translation layer for the admin web.
 
 The source language is ENGLISH — English strings live directly in the code and double
-as the lookup keys. Czech is the dictionary below. A missing translation falls back to
-English (nothing disappears), so new strings can be added without touching this file.
+as the lookup keys. Czech is the dictionary below, the other languages are the modules in
+`translations/`. A missing translation falls back to English (nothing disappears), but
+tests/test_translations.py fails, so a new string gets all its translations in one go.
+
+No straight quotes or apostrophes in a translation: some texts end up inside JavaScript.
 """
 from __future__ import annotations
 
 from contextvars import ContextVar
 
+from ai_memory.web.translations import de, es, fr, it, pl
+
 DEFAULT_LANG = "en"
-LANGS = {"en": "English", "cs": "Čeština"}
+LANGS = {"en": "English", "cs": "Čeština", "de": "Deutsch", "es": "Español",
+         "fr": "Français", "it": "Italiano", "pl": "Polski"}
 _lang: ContextVar[str] = ContextVar("lang", default=DEFAULT_LANG)
 
 CS = {
@@ -307,7 +313,7 @@ CS = {
     "Log out": "Odhlásit",
     # sign in
     "Sign in": "Přihlášení",
-    "Sign in ": "Přihlásit",  # button (the trailing space distinguishes it from the heading)
+    "Sign in ": "Přihlásit ",  # button (the trailing space distinguishes it from the heading)
     "Wrong passphrase.": "Špatná passphrase.",
     "Master passphrase:": "Master passphrase:",
     # dashboard — agents
@@ -571,6 +577,9 @@ CS = {
     "Failed to load graph.": "Nepodařilo se načíst graf.",
 }
 
+TEXTS = {"cs": CS, "de": de.TEXTS, "es": es.TEXTS, "fr": fr.TEXTS, "it": it.TEXTS,
+         "pl": pl.TEXTS}
+
 
 def set_lang(code: str | None) -> None:
     _lang.set(code if code in LANGS else DEFAULT_LANG)
@@ -582,4 +591,4 @@ def get_lang() -> str:
 
 def t(text: str) -> str:
     """Translate into the current language; without a translation returns the original (English)."""
-    return CS.get(text, text) if _lang.get() == "cs" else text
+    return TEXTS.get(_lang.get(), {}).get(text, text)
