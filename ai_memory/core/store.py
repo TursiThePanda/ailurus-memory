@@ -1587,6 +1587,7 @@ class SecureStore:
                 "label": rec_by_idx[k]["name"],
                 "description": rec_by_idx[k].get("description", ""),
                 "tags": rec_by_idx[k].get("tags") or [],
+                "type": rec_by_idx[k].get("type", ""),
                 **({"distance": visited[k]} if focus_mode else {}),
             }
             for k in sorted(active, key=lambda k: (k[0], rec_by_idx[k]["name"]))

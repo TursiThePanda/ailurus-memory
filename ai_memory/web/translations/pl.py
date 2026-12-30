@@ -565,6 +565,9 @@ TEXTS = {
     "Highlight…": "Wyróżnij…",
     "No linked neighbors yet.": "Nie ma jeszcze powiązanych rekordów.",
     "No records match this filter.": "Żaden rekord nie pasuje do tego filtra.",
+    "Records are grouped by their links, names and tags. Click a group to look closer, click a record to open it, Esc goes back. Point at a record to see what it is linked to.":
+        "Rekordy są pogrupowane według linków, nazw i tagów. Kliknij grupę, aby ją przybliżyć, kliknij rekord, aby go otworzyć, Esc wraca. Najedź na rekord, aby zobaczyć, z czym jest połączony.",
+    "Other records": "Pozostałe rekordy",
     "Drag nodes to move, scroll to zoom, click a node to open.":
         "Przeciągaj węzły, aby je przesuwać, przewijaj, aby zmieniać powiększenie, kliknij węzeł, aby go otworzyć.",
     "Show all": "Pokaż wszystko",

@@ -586,6 +586,9 @@ CS = {
     "Highlight…": "Zvýraznit…",
     "No linked neighbors yet.": "Zatím žádné propojené záznamy.",
     "No records match this filter.": "Tomuto filtru neodpovídají žádné záznamy.",
+    "Records are grouped by their links, names and tags. Click a group to look closer, click a record to open it, Esc goes back. Point at a record to see what it is linked to.":
+        "Záznamy jsou ve skupinách podle odkazů, názvů a štítků. Kliknutím skupinu přiblížíš, kliknutím na záznam ho otevřeš, Esc vrátí zpět. Najeď na záznam a uvidíš, s čím je propojený.",
+    "Other records": "Ostatní záznamy",
     "Drag nodes to move, scroll to zoom, click a node to open.":
         "Uzly lze přesouvat tažením, kolečkem přibližovat, kliknutím záznam otevřeš.",
     "Show all": "Zobrazit vše",

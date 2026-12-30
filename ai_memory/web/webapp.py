@@ -112,6 +112,11 @@ table.matrix td{white-space:nowrap}
 main{max-width:1100px;margin:0 auto;padding:1.4rem 1.2rem 4rem}
 /* the memory list: name, description, tags, updated -- wide so the description shows */
 main.wide{max-width:1500px}
+/* only the table or the graph is wider: what stands above it keeps its place, or the menu
+   would jump sideways between the pages of one section */
+main.wide>.subnav,main.wide>h2,main.wide>p{max-width:calc(1100px - 2.4rem);margin-left:auto;margin-right:auto}
+/* a short page has no scrollbar and a long one has; keep the room for it on both */
+html{scrollbar-gutter:stable}
 h1{font-size:1.5rem;letter-spacing:-.02em}
 h2{font-size:1.35rem;margin:.3rem 0 1rem;letter-spacing:-.02em}
 h3{font-size:1.02rem;margin:0 0 .7rem}
@@ -312,6 +317,9 @@ textarea.editor{width:100%;font-family:ui-monospace,monospace;font-size:.9rem;
 .graphbox-local{height:300px}
 .graphbox canvas{display:block;width:100%;height:100%;cursor:grab}
 .graphbox.dragging canvas{cursor:grabbing}
+.graphlegend{display:flex;flex-wrap:wrap;gap:.2rem 1rem;margin:.6rem 0 0;font-size:.86rem;color:var(--muted)}
+.graphlegend[hidden]{display:none}
+.graphlegend i{display:inline-block;width:.65rem;height:.65rem;border-radius:50%;margin-right:.35rem}
 .graphtip{position:absolute;pointer-events:none;z-index:12;max-width:290px;
           background:var(--surface);border:1px solid var(--border);border-radius:8px;
           padding:.45rem .65rem;box-shadow:var(--shadow);font-size:.82rem;line-height:1.35}
@@ -3646,6 +3654,7 @@ async def graph_page(request: Request):
             "emptyText": t("No records match this filter."),
             "noNeighborsText": t("No linked neighbors yet."),
             "loadFail": t("Failed to load graph."),
+            "otherText": t("Other records"),
         },
     }, ensure_ascii=False).replace("<", "\\u003c")
 
@@ -3666,7 +3675,9 @@ async def graph_page(request: Request):
   <div class=graphtip hidden></div>
   <div class=graphempty hidden></div>
 </div>
-<p class=muted>{esc(t('Drag nodes to move, scroll to zoom, click a node to open.'))}</p>
+<div id=graph-legend class=graphlegend hidden></div>
+<p class=muted id=graph-hint-few>{esc(t('Drag nodes to move, scroll to zoom, click a node to open.'))}</p>
+<p class=muted id=graph-hint-many hidden>{esc(t('Records are grouped by their links, names and tags. Click a group to look closer, click a record to open it, Esc goes back. Point at a record to see what it is linked to.'))}</p>
 <script type="application/json" id="graph-cfg">{cfg_json}</script>
 <script src="/assets/graph.js"></script>
 <script>
@@ -3695,7 +3706,10 @@ async def graph_page(request: Request):
     url: buildUrl(),
     focusId: (cfg.focus_ns && cfg.focus_name) ? (cfg.focus_ns + '/' + cfg.focus_name) : null,
     i18n: cfg.i18n || {{}},
-    onStats: function (n, l) {{
+    legend: document.getElementById('graph-legend'),
+    onStats: function (n, l, many) {{
+      document.getElementById('graph-hint-few').hidden = many;
+      document.getElementById('graph-hint-many').hidden = !many;
       if (statsEl) statsEl.textContent = n + ' · ' + l;
     }},
   }});

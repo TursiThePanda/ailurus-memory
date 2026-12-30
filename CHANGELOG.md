@@ -34,6 +34,9 @@ private repository; their entries are summaries of its history.
 - **Search by meaning covers the whole record**, not just its beginning. After the update the
   program computes the missing vectors in the background; until it is done, long records are
   found by their beginning as before.
+- **The graph of more than 60 records is sorted into groups** by links, names and tags. Each
+  group has a box with a title; a click zooms in, Esc goes back. Links between groups show only
+  for the record under the pointer. The colour of a dot is the type of the record.
 - `memory_search` joins both searches when the meaning model is installed. `found_by` in a hit
   says which one found it. `score` has a different scale than before.
 
@@ -42,8 +45,10 @@ private repository; their entries are summaries of its history.
   changes in the admin web, and did not know a moved record at all. Vectors are now renewed
   after every change.
 - Records an agent may not read no longer use up the `limit` of its search.
-- The graph no longer shrinks into a small clump in the middle after it opens. It fills the
-  space, and the names of records do not cover each other.
+- The graph no longer shrinks into a small clump in the middle after it opens, and the names of
+  records do not cover each other.
+- The menu and the headings of the admin web no longer jump sideways between pages, for example
+  from All records to Namespaces.
 
 ## [1.11.0] — 2026-12-30
 

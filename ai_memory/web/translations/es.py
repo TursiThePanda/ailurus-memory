@@ -573,6 +573,9 @@ TEXTS = {
     "Highlight…": "Resaltar…",
     "No linked neighbors yet.": "Aún no hay registros vinculados.",
     "No records match this filter.": "Ningún registro coincide con este filtro.",
+    "Records are grouped by their links, names and tags. Click a group to look closer, click a record to open it, Esc goes back. Point at a record to see what it is linked to.":
+        "Los registros están agrupados según sus enlaces, nombres y etiquetas. Haz clic en un grupo para acercarlo o en un registro para abrirlo; Esc vuelve atrás. Pasa el ratón por un registro para ver con qué está enlazado.",
+    "Other records": "Otros registros",
     "Drag nodes to move, scroll to zoom, click a node to open.":
         "Arrastra los nodos para moverlos, usa la rueda para hacer zoom y haz clic en un nodo para abrirlo.",
     "Show all": "Mostrar todo",

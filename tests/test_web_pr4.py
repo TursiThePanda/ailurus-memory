@@ -147,6 +147,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     print("Graph API integration:")
     g_all = c.get("/api/graph").json()
     check("global /api/graph returns all 4 nodes", len(g_all["nodes"]) == 4)
+    check("a node says the type of its record", all(n["type"] for n in g_all["nodes"]))
     g_hl = c.get("/api/graph", params={"tag": "homelab"}).json()
     check("prefix /api/graph?tag=homelab returns 3 nodes", len(g_hl["nodes"]) == 3)
     g_f1 = c.get("/api/graph", params={"focus_ns": "shared", "focus_name": "docker", "depth": "1"}).json()

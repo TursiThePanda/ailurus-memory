@@ -574,6 +574,9 @@ TEXTS = {
     "Highlight…": "Surligner…",
     "No linked neighbors yet.": "Aucun enregistrement lié pour l’instant.",
     "No records match this filter.": "Aucun enregistrement ne correspond à ce filtre.",
+    "Records are grouped by their links, names and tags. Click a group to look closer, click a record to open it, Esc goes back. Point at a record to see what it is linked to.":
+        "Les enregistrements sont groupés selon leurs liens, leurs noms et leurs tags. Cliquez sur un groupe pour l’agrandir, sur un enregistrement pour l’ouvrir, Échap pour revenir. Survolez un enregistrement pour voir à quoi il est lié.",
+    "Other records": "Autres enregistrements",
     "Drag nodes to move, scroll to zoom, click a node to open.":
         "Faites glisser les nœuds pour les déplacer, utilisez la molette pour zoomer, cliquez sur un nœud pour l’ouvrir.",
     "Show all": "Tout afficher",

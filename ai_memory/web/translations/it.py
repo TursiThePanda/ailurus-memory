@@ -574,6 +574,9 @@ TEXTS = {
     "Highlight…": "Evidenzia…",
     "No linked neighbors yet.": "Ancora nessun record collegato.",
     "No records match this filter.": "Nessun record corrisponde a questo filtro.",
+    "Records are grouped by their links, names and tags. Click a group to look closer, click a record to open it, Esc goes back. Point at a record to see what it is linked to.":
+        "I record sono raggruppati in base a link, nomi e tag. Fai clic su un gruppo per ingrandirlo, su un record per aprirlo, Esc per tornare indietro. Passa il mouse su un record per vedere a cosa è collegato.",
+    "Other records": "Altri record",
     "Drag nodes to move, scroll to zoom, click a node to open.":
         "Trascina i nodi per spostarli, scorri per lo zoom, fai clic su un nodo per aprirlo.",
     "Show all": "Mostra tutto",
