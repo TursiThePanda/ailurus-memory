@@ -97,21 +97,49 @@ def main():
         s.close()
 
     # ---- remembering the passphrase -------------------------------------------
-    from ai_memory.core import keystore
-    ok, _detail = keystore.available()
-    if ok:
-        had = keystore.load()
-        try:
-            keystore.save("round-trip-check")
-            check("the passphrase round-trips through the OS credential store",
-                  keystore.load() == "round-trip-check")
-            keystore.forget()
-            check("forgetting really removes it", not keystore.is_remembered())
-        finally:
-            if had:
-                keystore.save(had)
+    # Against an in-memory backend, never the real credential store: on a developer's
+    # machine that store holds the real passphrase under the same service and account,
+    # and with a temporary HOME macOS answers the write with a "Keychain Not Found"
+    # dialog that offers to reset the keychain.
+    try:
+        import keyring
+        from keyring.backend import KeyringBackend
+    except ImportError:
+        print("  SKIPPED  the 'keyring' package is not installed")
     else:
-        print("  SKIPPED  no credential store on this machine")
+        from ai_memory.core import keystore
+
+        class MemoryKeyring(KeyringBackend):
+            priority = 1
+
+            def __init__(self):
+                super().__init__()
+                self.items = {}
+
+            def get_password(self, service, username):
+                return self.items.get((service, username))
+
+            def set_password(self, service, username, password):
+                self.items[(service, username)] = password
+
+            def delete_password(self, service, username):
+                del self.items[(service, username)]
+
+        fake = MemoryKeyring()
+        before = keyring.get_keyring()
+        keyring.set_keyring(fake)
+        try:
+            ok, _detail = keystore.save("round-trip-check")
+            check("saving the passphrase reports success", ok)
+            check("the passphrase round-trips through the keyring backend",
+                  keystore.load() == "round-trip-check")
+            check("it is stored under the project's own service and account",
+                  list(fake.items) == [(keystore.SERVICE, keystore.ACCOUNT)])
+            keystore.forget()
+            check("forgetting really removes it",
+                  not keystore.is_remembered() and not fake.items)
+        finally:
+            keyring.set_keyring(before)
 
     # --- backing up because something CHANGED, not only because time passed --------
     #
