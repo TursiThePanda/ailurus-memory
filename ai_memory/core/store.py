@@ -867,6 +867,35 @@ class SecureStore:
         """Ranked word search (features/words.py). `excerpt` adds, to each hit found in the
         text, `match`: the section and about that many characters around the place.
         `readable(namespace)` is the caller's ACL, applied before the ranking."""
+        allowed = self._matching(namespaces, type, tags, agent, readable)
+        with self._lock:
+            # a record can be gone since; what may be seen was settled above
+            hits = self._words.search(query, allowed & self._words.docs.keys())[:limit]
+            out = [{**self._summary(key[0], self._words.docs[key]["meta"]), "score": score}
+                   for key, score in hits]
+        if excerpt:
+            for r in out:
+                m = self.excerpt(r["namespace"], r["name"], query, excerpt)
+                if m:
+                    r["match"] = m
+        return out
+
+    def excerpt(self, namespace: str, name: str, query: str, chars: int) -> dict | None:
+        """Where a record's text has the words of the query (words.excerpt)."""
+        rec = self.text(namespace, name)
+        return words.excerpt(rec["content"], query, chars) if rec else None
+
+    def matching(self, namespaces: list[str] | None = None, *, type: str | None = None,
+                 tags: list[str] | None = None, agent: str | None = None,
+                 readable=None) -> dict[tuple[str, str], dict]:
+        """Summaries of the records that fit, keyed by (namespace, name)."""
+        allowed = self._matching(namespaces, type, tags, agent, readable)
+        with self._lock:
+            metas = [(k[0], self._words.docs[k]["meta"]) for k in allowed
+                     if k in self._words.docs]
+            return {(ns, m["name"]): self._summary(ns, m) for ns, m in metas}
+
+    def _matching(self, namespaces, type, tags, agent, readable) -> set:
         want_tags = set(tags or [])
         with self._lock:
             may = {r[0] for r in self.db.execute("SELECT DISTINCT namespace FROM memories")}
@@ -876,27 +905,10 @@ class SecureStore:
             may = {ns for ns in may if readable(ns)}
         with self._lock:
             self._sync_words()
-            allowed = set()
-            for key, doc in self._words.docs.items():
-                p = doc["meta"]
-                if (key[0] in may and self.can_record(agent, p)
-                        and (not type or p.get("type", "note") == type)
-                        and (not want_tags or want_tags <= set(p.get("tags") or []))):
-                    allowed.add(key)
-            hits = self._words.search(query, allowed)
-            results = []
-            for key, score in hits[:limit]:
-                r = self._summary(key[0], self._words.docs[key]["meta"])
-                r["score"] = score
-                if excerpt:
-                    row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?"
-                                          " AND name_idx=?", key).fetchone()
-                    m = words.excerpt(self.cipher.decrypt(*row).get("content") or "",
-                                      query, excerpt)
-                    if m:
-                        r["match"] = m
-                results.append(r)
-        return results
+            return {key for key, doc in self._words.docs.items()
+                    if key[0] in may and self.can_record(agent, doc["meta"])
+                    and (not type or doc["meta"].get("type", "note") == type)
+                    and (not want_tags or want_tags <= set(doc["meta"].get("tags") or []))}
 
     def _sync_words(self) -> None:
         """Bring the RAM index up to date. The caller holds the lock."""

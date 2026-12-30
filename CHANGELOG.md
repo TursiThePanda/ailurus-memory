@@ -10,13 +10,39 @@ private repository; their entries are summaries of its history.
 - The admin web speaks German, French, Polish, Spanish and Italian besides English and Czech.
   Choose the language in the header. The new translations were made with AI and no native
   speaker has checked them yet; corrections are welcome in Issues.
+- **`memory_update` can change a part of a record.** `section="Status"` replaces one section,
+  `append=true` adds to a section or to the end. An agent no longer sends the whole record
+  back to change one paragraph.
+- `memory_read` returns `rev`, a short mark of the text. Passed back as `if_rev`, it stops an
+  update from overwriting what somebody else changed in the meantime.
+- Every search hit says where in the record it was found: the section and the text around the
+  place (`match`; `excerpt` sets its length).
+- `memory_read(section=..., brief=true)` leaves out the list of headings and the text above the
+  first one, for the second and later sections of the same record.
+- **Try a search** in the admin web shows what an agent finds for a question, in what order and
+  why, for all records or as one of your agents.
+- The preview of an older version can show what that version changed and what has changed since.
+- Tools that only read are marked as such, so a client can stop asking before each search.
 
 ### Changed
 - **Ailurus Memory is now free software under the GNU General Public License, version 3 or
   later.** Commercial use no longer needs a permission. Versions up to 1.11.0 stay under
   PolyForm Noncommercial 1.0.0. The licences of bundled software are listed in `NOTICE.md`.
+- **Word search ranks properly.** Accents do not matter, a long record no longer wins because it
+  is long, and an address, a path or an entity id is matched as a whole. The index is kept in
+  memory only; nothing about it is written to disk.
+- **Search by meaning covers the whole record**, not just its beginning. After the update the
+  program computes the missing vectors in the background; until it is done, long records are
+  found by their beginning as before.
+- `memory_search` joins both searches when the meaning model is installed. `found_by` in a hit
+  says which one found it. `score` has a different scale than before.
+- The descriptions of the tools are shorter, although they describe more.
 
 ### Fixed
+- Search by meaning used the old text of a record after `memory_edit`, `memory_revert` and
+  changes in the admin web, and did not know a moved record at all. Vectors are now renewed
+  after every change.
+- Records an agent may not read no longer use up the `limit` of its search.
 - The graph no longer shrinks into a small clump in the middle after it opens. It fills the
   space, and the names of records do not cover each other.
 

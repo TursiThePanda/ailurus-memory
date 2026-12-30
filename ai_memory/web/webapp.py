@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import base64
 from contextvars import ContextVar
-from functools import lru_cache
+from functools import lru_cache, partial
 import html
 import json
 import os
@@ -287,6 +287,12 @@ textarea.editor{width:100%;font-family:ui-monospace,monospace;font-size:.9rem;
 .backlinks li{padding:.22rem 0;overflow-wrap:anywhere}
 #ver-dialog{width:min(48rem,calc(100% - 2rem))}
 #ver-content{max-height:55vh;overflow:auto;margin:.6rem 0}
+#ver-modes{flex-wrap:wrap}
+#ver-modes .active{border-color:var(--link);color:var(--link)}
+.dl{display:block;white-space:pre-wrap;padding:0 .4rem;min-height:1.3em}
+.dl.add{background:color-mix(in srgb,var(--ok) 16%,transparent)}
+.dl.del{background:color-mix(in srgb,var(--danger) 14%,transparent)}
+.hitplace{margin:.35rem 0 0;padding-left:.7rem;border-left:3px solid var(--border)}
 .cardhead{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin:0 0 .5rem}
 .cardhead h3{margin:0}
 .cardhead-tools{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;font-size:.88rem}
@@ -490,7 +496,7 @@ def cards(body: str) -> str:
 NAV = (
     ("Overview", (("/", "Overview", ()),)),
     ("Memory", (("/memories", "All records", ("/memory",)),
-                ("/graph", "Graph", ()),
+                ("/search", "Try a search", ()), ("/graph", "Graph", ()),
                 ("/namespaces", "Namespaces", ("/namespace",)), ("/tags", "Tags", ()),
                 ("/deleted", "Deleted", ()))),
     ("Agents", (("/agents", "Agents and permissions", ()),
@@ -935,6 +941,50 @@ async def delete_namespace(request: Request):
 
 
 # ---------- deleted records ----------
+async def search_page(request: Request):
+    """What an agent gets for a question, in what order and why. The list of records
+    searches by words only, so this is the place to see the search the agents use."""
+    if not authed(request):
+        return RedirectResponse("/login", 303)
+    from ai_memory.features import embed, semantic
+    q = request.query_params.get("q", "").strip()
+    names = [a["name"] for a in STORE.list_agents()]
+    who = request.query_params.get("agent", "")
+    who = who if who in names else ""
+    hits = []
+    if q:
+        hits = await run_in_threadpool(partial(
+            semantic.joined, STORE, q, limit=10, excerpt=300, agent=who or None,
+            readable=(lambda ns: STORE.can(who, ns, "r")) if who else None))
+    why = {"words": t("found by words"), "meaning": t("found by meaning"),
+           "both": t("found by words and meaning")}
+    items = []
+    for h in hits:
+        m = h.get("match")
+        place = (f"<p class=hitplace>"
+                 + (f"<strong>{esc(m['section'])}</strong><br>" if m.get("section") else "")
+                 + f"<span class=muted>{esc(m['text'])}</span></p>") if m else ""
+        items.append(
+            f"<li><a href='/memory?{_qs(ns=h['namespace'], name=h['name'])}'>"
+            f"{esc(h['namespace'])}/{esc(h['name'])}</a> <span class=muted>"
+            f"{esc(why[h['found_by']])}, {esc(t('score'))} {h['score']}</span><br>"
+            f"{esc(h['description'])}{place}</li>")
+    found = (f"<ol class=hits>{''.join(items)}</ol>" if items else
+             f"<p class=muted>{esc(t('Nothing found.'))}</p>" if q else "")
+    options = f"<option value=''>{esc(t('all records'))}</option>" + "".join(
+        f"<option{' selected' if n == who else ''}>{esc(n)}</option>" for n in names)
+    missing = "" if embed.is_ready() else (
+        f"<p class=muted>{esc(t('The meaning model is not installed, so only words are searched.'))}</p>")
+    body = (f"<h2>{esc(t('Try a search'))}</h2>"
+            f"<p class=muted>{esc(t('What an agent finds for a question, in what order and why.'))}</p>"
+            f"<form method=get action='/search' class=filters>"
+            f"<input name=q value='{esc(q)}' size=40 autofocus aria-label='{esc(t('Question'))}'"
+            f" placeholder='{esc(t('Question'))}'> "
+            f"<select name=agent aria-label='{esc(t('as the agent'))}'>{options}</select> "
+            f"<button>{esc(t('Search'))}</button></form>{missing}{found}")
+    return layout(t("Try a search"), body)
+
+
 async def deleted_page(request: Request):
     """What was deleted and can be brought back. With ns and name: one record in full."""
     if not authed(request):
@@ -2045,6 +2095,24 @@ MEMORY_EDITOR_JS = r"""<script>
   var dlgRestore = document.getElementById('ver-restore-btn');
   var dlgClose = document.getElementById('ver-close-btn');
   var activeVer = null;
+  var shown = null;
+
+  // Lines are added as text, never as HTML: a record can hold anything
+  function showVersion(mode) {
+    document.querySelectorAll('#ver-modes button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.show === mode);
+      b.setAttribute('aria-pressed', String(b.dataset.show === mode));
+    });
+    dlgContent.scrollTop = 0;
+    if (mode === 'content') { dlgContent.textContent = shown.content || ''; return; }
+    dlgContent.textContent = shown[mode].length ? '' : (i18n.noDiff || 'The text is the same.');
+    shown[mode].forEach(function (line) {
+      var el = document.createElement('span');
+      el.className = 'dl' + (line[0] === '+' ? ' add' : line[0] === '-' ? ' del' : '');
+      el.textContent = line[0] + ' ' + line[1];
+      dlgContent.appendChild(el);
+    });
+  }
 
   function readError(res, fallback) {
     return res.json().catch(function () { return {}; }).then(function (d) {
@@ -2094,7 +2162,8 @@ MEMORY_EDITOR_JS = r"""<script>
           var delta = (d.chars >= 0 ? '+' : '') + String(d.chars || 0);
           dlgMeta.textContent = (d.agent || '') + ' · ' + (d.ts || '') +
             (changed ? ' · ' + (i18n.changes || 'Changes') + ': ' + changed + ' (' + delta + ')' : '');
-          dlgContent.textContent = d.content || '';
+          shown = d;
+          showVersion('content');
           if (dlgRestore) {
             dlgRestore.hidden = pv.dataset.latest === '1';
           }
@@ -2106,6 +2175,8 @@ MEMORY_EDITOR_JS = r"""<script>
         });
       return;
     }
+    var mode = ev.target.closest('#ver-modes button');
+    if (mode && shown) { showVersion(mode.dataset.show); return; }
     var rb = ev.target.closest('.ver-restore');
     if (rb) {
       doRestore(Number(rb.dataset.version));
@@ -2201,6 +2272,7 @@ async def memory_view(request: Request):
             "confirmRestore": t("Restore version #{n}? Current content will stay in history."),
             "version": t("Version"),
             "changes": t("Changes"),
+            "noDiff": t("The text is the same."),
             "loadFail": t("Failed to load version."),
             "restoreFail": t("Failed to restore version."),
         },
@@ -2311,6 +2383,11 @@ async def memory_view(request: Request):
 <dialog id=ver-dialog>
   <h3 id=ver-title></h3>
   <p class=muted id=ver-meta></p>
+  <div class=edgroup id=ver-modes>
+    <button type=button class='ghost' data-show=content>{esc(t('Text'))}</button>
+    <button type=button class='ghost' data-show=before>{esc(t('What this version changed'))}</button>
+    <button type=button class='ghost' data-show=since>{esc(t('What has changed since'))}</button>
+  </div>
   <pre id=ver-content></pre>
   <div class=actions>
     <button type=button class=primary id=ver-restore-btn>{esc(t('Restore this version'))}</button>
@@ -3782,6 +3859,10 @@ async def api_memory_version(request: Request):
         "content": cur["content"],
         "changed": changed,
         "chars": chars,
+        # what this version changed, and what has changed since it
+        "before": timeline.text_diff(versions[ver - 1]["content"] if ver > 0 else "",
+                                     cur["content"]),
+        "since": timeline.text_diff(cur["content"], versions[-1]["content"]),
     })
 
 
@@ -3830,6 +3911,7 @@ routes = [
     Route("/namespace", namespace_page),
     Route("/namespaces/rename", rename_namespace, methods=["POST"]),
     Route("/namespaces/delete", delete_namespace, methods=["POST"]),
+    Route("/search", search_page),
     Route("/deleted", deleted_page),
     Route("/deleted/restore", restore_deleted, methods=["POST"]),
     Route("/agents/create", create_agent, methods=["POST"]),

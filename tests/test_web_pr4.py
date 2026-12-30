@@ -85,6 +85,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           and "javascript" in r_js.headers.get("content-type", "")
           and "AilurusGraph" in r_js.text)
 
+    # ---------- Try a search ----------
+    print("Search page:")
+    check("the search page needs a login",
+          TestClient(webapp.app).get("/search?q=router", follow_redirects=False).status_code == 303)
+    s.write(content="## Cable\nThe <b>router</b> hangs by the door.", description="x <i>",
+            agent="user", namespace="work", name="door", _trusted=True)
+    sp = c.get("/search?q=router").text
+    check("it shows the record, the section and why",
+          "work/door" in sp and "<strong>Cable</strong>" in sp and "found by words" in sp)
+    check("text of a record is escaped", "<b>router</b>" not in sp and "x <i>" not in sp)
+    s.add_agent("narrow", {"shared": "r"})
+    as_agent = c.get("/search?q=router&agent=narrow").text
+    check("as an agent: only what that agent may read",
+          "shared/router" in as_agent and "work/door" not in as_agent)
+    check("the query is escaped", "<script>x" not in c.get("/search", params={"q": "<script>x"}).text)
+    check("nothing found is said", "Nothing found." in c.get("/search?q=xylophone").text)
+    s.delete("work", "door", agent="user", _trusted=True)
+
     # ---------- 3. Global /graph page ----------
     print("Global /graph page:")
     g_html = c.get("/graph").text

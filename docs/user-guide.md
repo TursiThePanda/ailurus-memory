@@ -213,7 +213,7 @@ claude mcp add ai-memory --transport http http://localhost:8080/mcp \
 ```
 
 ## Admin web
-Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log in with the master passphrase; `ai-memory start` brings it up). Sessions last 8 hours at most and expire after 30 minutes idle; after 5 wrong passphrases the login is throttled. There: agent and key management, the permission matrix, and a **memory browser** (the content is decrypted only here, in the browser, never on disk). It filters by namespace, type and tag, searches full text, and every row expands to show the record's parameters. Opening a record gives an editor for its description, type, tags, content and per-record permissions, with the full history underneath. **Deleted** lists the deleted records, shows what was in them and restores one or many at once, without their attachments. Tags can be renamed or deleted from the UI. So can whole namespaces, except `shared`: a rename takes the history, attachments and permissions along and corrects links inside the memory, and the memory is saved to a file before either change. Sign-in with your master passphrase, a session cookie, CSRF protection, dark mode, English with a switch to Czech.
+Served by the same process as the MCP endpoint, at `http://127.0.0.1:8080/` (log in with the master passphrase; `ai-memory start` brings it up). Sessions last 8 hours at most and expire after 30 minutes idle; after 5 wrong passphrases the login is throttled. There: agent and key management, the permission matrix, and a **memory browser** (the content is decrypted only here, in the browser, never on disk). It filters by namespace, type and tag, searches by words, and every row expands to show the record's parameters. Opening a record gives an editor for its description, type, tags, content and per-record permissions, with the full history underneath; an older version can be compared with the one before it and with the present text. **Try a search** shows what an agent finds for a question, in what order and why, for all records or as one of your agents. **Deleted** lists the deleted records, shows what was in them and restores one or many at once, without their attachments. Tags can be renamed or deleted from the UI. So can whole namespaces, except `shared`: a rename takes the history, attachments and permissions along and corrects links inside the memory, and the memory is saved to a file before either change. Sign-in with your master passphrase, a session cookie, CSRF protection, dark mode, English with a switch to Czech.
 
 ### AI instructions (since 1.3.0)
 The **AI instructions** page holds the text every agent receives when it connects (the `instructions` field of the MCP `initialize` response), before the index of record names. It starts as the built-in default, which follows new releases; once you save your own text it is kept as written, and the page shows the current default next to it so you can copy improvements over by hand. **Restore the default** goes back.
@@ -265,8 +265,8 @@ This is deliberately a user-only control: `share` can only be set through the ad
 |---|---|
 | `memory_read` | Read one memory, with metadata and provenance. |
 | `memory_list` | List memory summaries (without the body). Optionally filter by type and tags (all given tags must match). You only see namespaces you may read. |
-| `memory_search` | Full-text search across memories, optionally narrowed to a type and tags. Returns only records from namespaces you may read. |
-| `memory_semantic_search` | Search the memory by MEANING — finds records that share no words with the query. |
+| `memory_search` | Search by words and, where the meaning model is installed, by meaning too, optionally narrowed to namespaces, a type and tags. Each hit shows the section and the text around the place. |
+| `memory_semantic_search` | Search by MEANING only, with a threshold. `memory_search` already includes it. |
 | `memory_similar` | Records covering ground similar to this one, by meaning rather than words. |
 | `memory_tags` | Existing tags with a record count. Look here BEFORE inventing a new one — a new tag can only be created after the user approves it (the new_tags … |
 | `get_backlinks` | Records that link TO `namespace/name` via `[[wiki-links]]`, computed on read and filtered by both ACL layers. |
@@ -278,7 +278,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | tool | what it does |
 |---|---|
 | `memory_write` | Store a new memory (or overwrite one with the same name). Without a namespace it goes into your own. |
-| `memory_update` | Update an existing memory (including a foreign or shared one). Records you as updated_by; the history is kept. The same tag rules as memory_write … |
+| `memory_update` | Update an existing memory (including a foreign or shared one). Records you as updated_by; the history is kept. The same tag rules as memory_write … With `section` or `append` only a part of the record changes; `if_rev` refuses to overwrite a newer text. |
 | `memory_edit` | Replace exact text inside a record, without reading the whole thing. |
 | `memory_verify` | Stamp a record as checked against reality, right now. |
 | `memory_delete` | Delete a memory. The record's history is kept (you can look it up and restore it via memory_history). |
@@ -317,7 +317,10 @@ Records here are meant to be thorough — the detail is the point. But an agent 
 
 - `outline=True` — the headings and their sizes, nothing else
 - `section="firmware"` — that section (case-insensitive, substring is enough) plus the text above the first heading, where the status line usually lives
+- `section="firmware", brief=True` — that section alone, for a record whose outline you already have
 - neither — the whole record; above 12k characters it comes back as an outline instead
+
+Writing works the same way: `memory_update(section="Firmware", content=...)` replaces one section and keeps its heading, `append=True` adds to the end of a section or of the record, and empty content takes the section out. `memory_read` also returns `rev`, a short mark of the text; `if_rev` in `memory_update` refuses the change when somebody has changed the text since.
 
 A record with no headings behaves exactly as before. **Every partial response says it is partial and lists what it left out**, so a model can tell "the record does not mention X" apart from "you did not read the part with X" — without that guarantee, splitting records would trade context for wrong answers.
 
@@ -577,11 +580,16 @@ ai-memory-manage embed             # status: model present? how much is indexed?
 
 The download is a deliberate, user-run step. **Nothing else in this project opens an outbound connection, except the update check if you turn it on** (see *Update check*) — the server only listens on `127.0.0.1`, and with the model absent the semantic tools return an instruction instead of failing, while everything else keeps working.
 
-Two design points worth knowing:
+**The whole record is searched (since 1.12).** Each record has one vector for its beginning, used for look-alikes, and one for each piece of its text of up to 900 characters, cut at headings and paragraphs. A record counts as its best piece, minus a little for having many: without that, long records push out the right ones. The server renews the vectors in the background after every change and computes only the pieces that changed. After an update to 1.12 it goes through all records once; on a slow machine that can take a while, and searching works meanwhile.
+
+**Both searches as one.** `memory_search` gives a record points for its place in the word search and in the meaning search and adds them up. On 44 questions in Czech and English over 66 public texts, the right record was among the first ten for 38 of them, against 5 for the word search and 36 for the meaning search of 1.11. A single word, an address, a path or an entity id is looked up by words only.
+
+Three design points worth knowing:
+- **The word index lives in memory only.** A list of words beside an encrypted store would give the content away. It is built after unlocking, and it counts only the records the asking agent may read, so a score does not tell how many hidden records use a word.
 - **Vectors are encrypted like the payloads.** An embedding is partially invertible, so a plaintext vector table beside an encrypted store would quietly undo the encryption. Per-record `share` restrictions reach the vectors too — a hidden record must not reappear as a similarity hit.
 - **Staleness is a hash of the embedded text, not a timestamp.** Timestamps here have second resolution, so an edit landing in the same second as the indexing pass used to slip through and leave a vector describing text that no longer existed.
 
-MCP tools: `memory_similar` (what else covers this ground — worth calling before writing a new record), `memory_semantic_search`, `memory_overlaps`.
+MCP tools: `memory_similar` (what else covers this ground — worth calling before writing a new record), `memory_search`, `memory_semantic_search`, `memory_overlaps`.
 
 ## Tests
 ```bash

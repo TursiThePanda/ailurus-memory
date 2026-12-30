@@ -764,17 +764,21 @@ MAX_EXCERPT = 1000  # characters per hit; reading the record is cheaper beyond t
 def memory_search(query: str, namespaces: list[str] | None = None, limit: int = 10,
                   type: str | None = None, tags: list[str] | None = None,
                   excerpt: int = 160) -> list[dict]:
-    """Word search, best match first, in what you may read. Accents and case do not
-    matter; an address, a path or an entity id is found as a whole. The more of the
-    words a record has, the higher it stands.
+    """Search what you may read, best match first: by words and, where the meaning model
+    is installed, by meaning too, so a question in other words or another language works.
+    Accents and case do not matter. An address, a path or an entity id is found as a
+    whole and by words only.
 
-    `match` in a hit is the section and the text around the place: read on with
+    `match` is the section and the text around the place: read on with
     memory_read(section=...). `excerpt` is its length in characters, 0 = none.
-    Records are mostly found by the words they are WRITTEN with; for a question in
-    another language or other words use memory_semantic_search."""
-    return STORE.search(query, namespaces=namespaces, type=type, tags=tags, limit=limit,
-                        agent=_viewer(), readable=_can_read,
-                        excerpt=max(0, min(excerpt, MAX_EXCERPT)))
+    `found_by` is words, meaning or both; meaning alone can be a near miss."""
+    from ai_memory.features import semantic
+    kw = dict(namespaces=namespaces, type=type, tags=tags, limit=limit, agent=_viewer(),
+              readable=_can_read, excerpt=max(0, min(excerpt, MAX_EXCERPT)))
+    try:
+        return semantic.joined(STORE, query, **kw)
+    except Exception:  # a broken model must not take the word search with it
+        return STORE.search(query, **kw)
 
 
 @tool
@@ -928,7 +932,7 @@ def memory_similar(namespace: str, name: str, limit: int = 5,
     """Records covering ground similar to this one, by meaning.
 
     Around 0.4 is 'related'; above 0.75 usually means they should be one record. Before
-    writing about something new, look for it with memory_semantic_search."""
+    writing about something new, look for it with memory_search."""
     _enforce(namespace, "r")
     from ai_memory.features import semantic
     return _semantic_or_hint(
@@ -940,8 +944,8 @@ def memory_similar(namespace: str, name: str, limit: int = 5,
 @tool
 def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25,
                            excerpt: int = 160) -> dict:
-    """Search by MEANING: finds records that share no words with the query, also across
-    languages. For an exact string (an IP, an entity id, a path) memory_search is better.
+    """Search by MEANING only. memory_search already includes it; use this for `threshold`
+    or when words get in the way.
 
     `match` and `excerpt` work as in memory_search."""
     from ai_memory.features import semantic

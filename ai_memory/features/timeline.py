@@ -19,6 +19,7 @@ What it cannot show: a session that wrote nothing. The timeline is made of write
 from __future__ import annotations
 
 from datetime import datetime
+from difflib import SequenceMatcher
 
 from ai_memory.features import clock
 from ai_memory.features import sections
@@ -69,6 +70,24 @@ def diff(prev: dict | None, cur: dict) -> tuple[list[str], int]:
     if len(changed) > MAX_CHANGED:
         changed = changed[:MAX_CHANGED] + [f"(+{len(changed) - MAX_CHANGED} more)"]
     return changed, len(cur_text) - len(prev_text)
+
+
+def text_diff(old: str, new: str, context: int = 2) -> list[list[str]]:
+    """The two texts line by line: ["-", line] taken out, ["+", line] added, [" ", line]
+    around them, ["…", ""] where unchanged lines are left out. [] when they are the same."""
+    a, b = (old or "").splitlines(), (new or "").splitlines()
+    out: list[list[str]] = []
+    for group in SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(context):
+        if group[0][1] or group[0][3]:
+            out.append(["…", ""])
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                out += [[" ", x] for x in a[i1:i2]]
+            else:
+                out += [["-", x] for x in a[i1:i2]] + [["+", x] for x in b[j1:j2]]
+    if out and (group[-1][2] < len(a) or group[-1][4] < len(b)):
+        out.append(["…", ""])
+    return out
 
 
 def describe(row: dict) -> dict:

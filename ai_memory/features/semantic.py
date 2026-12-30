@@ -11,6 +11,7 @@ the caller falls back to the deterministic checks, which always work.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import threading
 
@@ -24,6 +25,11 @@ from ai_memory.features import words
 # the text differently; stored pieces of another number are made again.
 SPLIT = 1
 PIECE_CHARS = 900      # about what the model reads at once (embed.MAX_TOKENS)
+# A record of a hundred pieces has a hundred chances that one of them fits by accident,
+# so its best piece is worth less, by this much per natural logarithm of their number.
+# Without it long records push out the right ones (44 questions: 30 instead of 40 found).
+MANY_PIECES = 0.04
+JOIN_K, JOIN_DEPTH, JOIN_THRESHOLD = 10, 30, 0.25
 BATCH = 8              # small: this may share a NAS with other containers
 
 
@@ -263,55 +269,120 @@ def overlaps(store, *, threshold: float = 0.65, limit: int = 20,
 
 
 def search(store, query: str, *, limit: int = 10, threshold: float = 0.25,
-           agent: str | None = None, readable=None, excerpt: int = 0) -> list[dict]:
+           agent: str | None = None, readable=None, excerpt: int = 0,
+           among=None) -> list[dict]:
     """Semantic search: finds records by meaning, where the word search finds none.
 
     Complements `store.search()` rather than replacing it — exact terms (an IP, an
     entity id, a token) are what the keyword search is good at, and this is worse at
-    them. A record counts as its best piece. `readable(namespace)` is the caller's ACL,
-    applied before the limit. `excerpt` adds `match`: the section and about that many
-    characters of the piece that fits.
+    them. `readable(namespace)` is the caller's ACL and `among` a set of (namespace, name)
+    to stay within, both applied before the limit. `excerpt` adds `match`: the section and
+    about that many characters of the piece that fits.
     """
+    out = []
+    for hit, place in _ranked(store, query, limit, threshold, agent, readable, among):
+        match = place(excerpt) if excerpt else None
+        out.append({**hit, "match": match} if match else hit)
+    return out
+
+
+def _ranked(store, query, limit, threshold, agent, readable, among) -> list[tuple]:
+    """(hit, a function that finds its place in the text), best first. A function,
+    because finding the place reads the whole record and most hits do not need it."""
+    import math
+
     import numpy as np
     vectors = _readable(usable(store.vectors(agent=agent)), readable)
+    if among is not None:
+        vectors = {k: v for k, v in vectors.items() if k in among}
     if not vectors:
         return []
     q = embed.embed([query])[0]
     keys = list(vectors)
     score = np.array([vectors[k]["v"] for k in keys], dtype=np.float32) @ q
     best = [None] * len(keys)
-    raw, owner, number = [], [], []
+    raw, counts, owners = [], [], []
     for i, k in enumerate(keys):
         parts = vectors[k].get("parts")
         if parts and parts.get("s") == SPLIT and parts["h"]:
             raw.append(base64.b64decode(parts["v"]))
-            owner += [i] * len(parts["h"])
-            number += range(len(parts["h"]))
+            counts.append(len(parts["h"]))
+            owners.append(i)
     if raw:
         m = np.frombuffer(b"".join(raw), dtype=np.int8).reshape(-1, embed.DIM).astype(np.float32)
-        for i, n, x in zip(owner, number, (m @ q) / np.linalg.norm(m, axis=1)):
-            if x > score[i]:
-                score[i], best[i] = x, n
+        fits = (m @ q) / np.maximum(np.linalg.norm(m, axis=1), 1e-9)
+        start = 0
+        for i, n in zip(owners, counts):
+            top = int(np.argmax(fits[start:start + n]))
+            x = fits[start + top] - MANY_PIECES * math.log(n)
+            best[i] = top
+            score[i] = max(score[i], x)
+            start += n
     hits = []
     for i in np.argsort(-score, kind="stable"):
         if len(hits) >= limit or score[i] < threshold:
             break
         ns, name = keys[i]
-        rec = store.text(ns, name, agent=agent)
+        rec = store.peek(ns, name, agent=agent)
         if rec is None:  # deleted in this very moment
             continue
-        hit = {"namespace": ns, "name": name, "score": round(float(score[i]), 3),
-               "description": rec["description"]}
-        if excerpt and best[i] is not None:
-            found = pieces(rec)
-            # a record changed a moment ago can have other pieces than its vectors
-            if (best[i] < len(found)
-                    and _hash(found[best[i]][1]) == vectors[keys[i]]["parts"]["h"][best[i]]):
-                pos = found[best[i]][0]
-                hit["match"] = {**sections.at(rec["content"], pos),
-                                "text": words.cut(rec["content"], pos, excerpt)}
-        hits.append(hit)
+        hits.append(({"namespace": ns, "name": name, "score": round(float(score[i]), 3),
+                      "description": rec["description"]},
+                     functools.partial(_place, store, keys[i], best[i],
+                                       (vectors[keys[i]].get("parts") or {}).get("h"))))
     return hits
+
+
+def _place(store, key: tuple[str, str], piece: int | None, hashes: list[str] | None,
+           chars: int) -> dict | None:
+    rec = store.text(*key) if piece is not None else None
+    found = pieces(rec) if rec else []
+    # a record changed a moment ago can have other pieces than its vectors
+    if piece is None or piece >= len(found) or _hash(found[piece][1]) != hashes[piece]:
+        return None
+    pos = found[piece][0]
+    return {**sections.at(rec["content"], pos), "text": words.cut(rec["content"], pos, chars)}
+
+
+def joined(store, query: str, *, limit: int = 10, namespaces: list[str] | None = None,
+           type: str | None = None, tags: list[str] | None = None,
+           agent: str | None = None, readable=None, excerpt: int = 0) -> list[dict]:
+    """Word search and meaning search as one list, in the shape of `store.search()`.
+
+    Each list gives a record points for its place in it (reciprocal rank fusion), because
+    the scores of the two have nothing in common. `found_by` says which one found it.
+    Words only when the model is missing, when the query is a single word, or when it
+    holds an exact string (an address, a path, an entity id): meaning adds only noise there.
+    """
+    kw = dict(namespaces=namespaces, type=type, tags=tags, agent=agent, readable=readable)
+    if len(words.terms_of(query)) < 2 or words.has_exact(query) or not embed.is_ready():
+        return [{**h, "found_by": "words"}
+                for h in store.search(query, limit=limit, excerpt=excerpt, **kw)]
+    depth = max(JOIN_DEPTH, limit)
+    known = store.matching(**kw)
+    by_words = store.search(query, limit=depth, **kw)
+    ranked = _ranked(store, query, depth, JOIN_THRESHOLD, agent, readable, known.keys())
+    points: dict = {}
+    for hits in (by_words, [h for h, _ in ranked]):
+        for place, h in enumerate(hits, 1):
+            key = (h["namespace"], h["name"])
+            points[key] = points.get(key, 0) + 1 / (JOIN_K + place)
+    worded = {(h["namespace"], h["name"]) for h in by_words}
+    meant = {(h["namespace"], h["name"]): place for h, place in ranked}
+    out = []
+    for key in sorted(points, key=lambda k: -points[k])[:limit]:
+        if key not in known:  # written in this very moment
+            continue
+        hit = {**known[key], "score": round(points[key] * 100, 2),
+               "found_by": ("both" if key in meant else "words") if key in worded else "meaning"}
+        if excerpt:
+            match = store.excerpt(*key, query, excerpt) if key in worded else None
+            if not match and key in meant:
+                match = meant[key](excerpt)
+            if match:
+                hit["match"] = match
+        out.append(hit)
+    return out
 
 
 def index_status(store) -> dict:

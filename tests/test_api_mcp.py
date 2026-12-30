@@ -194,6 +194,21 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           c.get("/api/memory/version?ns=shared&name=hub&version=-1").status_code == 404)
 
     # Version listing aligned despite attach event between v0 and v1
+    s.write(content="one\ntwo\nthree\nfour\nfive\nsix\nseven", description="d", agent="user",
+            namespace="shared", name="lines", _trusted=True)
+    s.update(namespace="shared", name="lines", agent="user", _trusted=True,
+             content="one\ntwo\nthree\nfour\nfive\nSIX\nseven")
+    first = c.get("/api/memory/version?ns=shared&name=lines&version=0").json()
+    last = c.get("/api/memory/version?ns=shared&name=lines&version=1").json()
+    check("a version says what it changed, line by line, with the lines around",
+          last["before"] == [["…", ""], [" ", "four"], [" ", "five"], ["-", "six"],
+                             ["+", "SIX"], [" ", "seven"]])
+    check("...and what has changed since", first["since"] == last["before"])
+    check("the newest version: nothing since", last["since"] == [])
+    check("the first version: everything is new",
+          {x[0] for x in first["before"]} == {"+"} and len(first["before"]) == 7)
+    s.delete("shared", "lines", agent="user", _trusted=True)
+
     rv = c.get("/api/memory/versions?ns=shared&name=hub")
     check("GET /api/memory/versions -> 200", rv.status_code == 200)
     vers = rv.json()["versions"]

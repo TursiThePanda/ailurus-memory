@@ -61,6 +61,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("a path", names("/etc/hosts.d/lan.conf") == ["router"])
     check("a name with hyphens", names("long-log")[:1] == ["long-log"])
 
+    check("what counts as an exact string",
+          all(map(words.has_exact, ("10.0.0.7", "sensor.x", "/etc/fstab", "a_b", "v1.2", "CVE-2026-1")))
+          and not any(map(words.has_exact, ("read-only mode", "What is it?", "a. b"))))
+
     # --- excerpts ---
     m = s.search("living_room_temp", excerpt=80)[0].get("match") or {}
     check("a hit names the section and shows the place",

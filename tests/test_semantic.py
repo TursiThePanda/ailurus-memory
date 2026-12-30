@@ -254,6 +254,35 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           and "tomatoes" in hits[0]["match"]["text"])
     check("a hit carries the description", hits and hits[0]["description"] == "Office papers")
 
+    # --- both searches as one ---
+    st.write(content="The gate opens at 10.0.0.7.", description="Gate", agent="claude",
+             namespace="shared", name="gate", type="reference")
+    st.write(content="Tomatoes of a secret kind.", description="Secret", agent="claude",
+             namespace="private", name="secret-tomatoes")
+    semantic.reindex(st)
+    both = server.memory_search("watering vegetables in summer")
+    check("memory_search finds by meaning too",
+          both and both[0]["name"] == "office" and both[0]["found_by"] != "words"
+          and "match" in both[0])
+    alone = server.memory_search("irrigation plants hot weather")
+    check("...with the place, when no word matches",
+          alone and alone[0]["found_by"] == "meaning"
+          and alone[0]["match"]["section"] == "Garden")
+    check("...in the shape it always had",
+          {"namespace", "name", "description", "author", "updated", "type", "tags", "score"}
+          <= set(both[0]))
+    check("an exact string is looked up by words only",
+          [(h["name"], h["found_by"]) for h in server.memory_search("gate 10.0.0.7")]
+          == [("gate", "words")])
+    check("filters hold for both",
+          {h["name"] for h in server.memory_search("watering vegetables in summer gate",
+                                                   type="reference")} <= {"gate"})
+    joined = semantic.joined(st, "tomatoes in the garden", readable=lambda ns: ns != "private")
+    check("a hidden namespace stays hidden in both",
+          joined and all(h["namespace"] != "private" for h in joined))
+    st.delete("private", "secret-tomatoes", agent="user", _trusted=True)
+    st.delete("shared", "gate", agent="user", _trusted=True)
+
     made = []
     real = embed.embed
     embed.embed = lambda texts: made.extend(texts) or real(texts)

@@ -6,8 +6,7 @@ nearly every question, because it held the most copies of "the".
 
 * Text is folded: lower case, accents removed, so "zaloha" finds "záloha".
 * Records are ranked with BM25: a rare word weighs more, a long record gets no advantage,
-  and the name and the description weigh more than the body. The score is then scaled by
-  how much of the question the record covers.
+  and the name and the description weigh more than the body.
 * `192.168.1.5`, `sensor.living_room` or a path is matched as a whole, not in pieces.
 * When no word matches, the text is looked for inside words.
 
@@ -30,7 +29,7 @@ from ai_memory.features import sections
 
 WORD = re.compile(r"[^\W_]+")
 FIELD_WEIGHT = {"name": 8, "description": 4, "tags": 4}
-K1, B = 1.2, 0.75
+K1, B = 1.2, 0.9      # measured on 44 questions over 66 records of very uneven length
 PREFIX, STEM = 0.6, 0.3    # what a longer word, or another ending of the word, is worth
 MIN_PREFIX, MIN_STEM = 3, 5
 
@@ -61,6 +60,14 @@ def terms_of(query: str) -> list[tuple[str, ...]]:
         if words and words not in out:
             out.append(words)
     return out
+
+
+_EXACT = re.compile(r"[^\W_][./\\:@_]+[^\W_]|\d-[^\W_]|[^\W_]-\d")
+
+
+def has_exact(query: str) -> bool:
+    """Whether the query holds an address, a path, an entity id, a version."""
+    return bool(_EXACT.search(query))
 
 
 def _phrase(words: tuple[str, ...]) -> re.Pattern:
@@ -166,19 +173,15 @@ class Index:
         total = len(allowed)
         average = sum(self.docs[k]["len"] for k in allowed) / total or 1
         score: dict = {}
-        covered: dict = {}
-        asked = 0.0
         for term in terms:
             found = self._counts(term, allowed)
             idf = math.log(1 + (total - len(found) + 0.5) / (len(found) + 0.5))
-            asked += idf
             for k, n in found.items():
                 norm = K1 * (1 - B + B * self.docs[k]["len"] / average)
                 score[k] = score.get(k, 0) + idf * n * (K1 + 1) / (n + norm)
-                covered[k] = covered.get(k, 0) + idf
         if not score:
             return self._inside(query, allowed)
-        ranked = [(k, round(s * covered[k] / asked, 2) or 0.01) for k, s in score.items()]
+        ranked = [(k, round(s, 2) or 0.01) for k, s in score.items()]
         ranked.sort(key=lambda x: (-x[1], self.docs[x[0]]["len"]))
         return ranked
 
