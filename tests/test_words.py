@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           names("why did we not take redis for the store")[:1] == ["redis"])
     check("part of a word is found when nothing else is", names("outer") == ["router"])
 
-    # --- a very long record: scored by its best section (1.12.1) ---
+    # --- a very long record: scored by its best section (1.13) ---
     chapters = "\n\n".join(f"## Part {i}\n" + f"Notes on topic{i} and the server. " * 60
                            for i in range(40))
     put("project", chapters + "\n\n## Queue\nWe decided against Kafka for the queue: "
