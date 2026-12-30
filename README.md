@@ -38,7 +38,17 @@ Each AI tool remembers things its own way, and none of them share:
 - Long records come back as an outline first, so an agent reads one section instead of the whole thing
 - A warning when a new record covers the same ground as an existing one
 - Files attached to a record: a photo, a diagram, a screenshot of an error
+- Tags with a slash, such as `home/network`, show as folders beside the list of records
 - 23 MCP tools in all, listed in the [user guide](docs/user-guide.md#mcp-tools)
+
+**Links between records**
+- Write `[[name]]` or `[[namespace/name]]` in a record and it becomes a link. Every record also lists the records that link to it
+- A graph shows the records and how they are connected, for the whole memory or around one record
+- Agents can follow the links too: one tool finds what links to a record, another what is around it. They see only the records they may read
+- The editor suggests record names after `[[`, has a toolbar, and can show the finished text beside the source
+- With upkeep switched on, links that lead nowhere or fit several records are reported
+
+![The Graph page around one record: records as dots with their names, joined by arrows where one links to another](docs/screenshots/graph.png)
 
 **Agents and permissions**
 - One key per agent, which you can replace or revoke at any time
@@ -51,7 +61,7 @@ Each AI tool remembers things its own way, and none of them share:
 
 **History**
 - Every change keeps the previous version, who made it, when, and the reason the agent gave
-- Any record can go back to any earlier version, and a deleted one can be brought back in the admin web, without its attachments
+- Any record can go back to any earlier version, which you can look at first, and a deleted one can be brought back in the admin web, without its attachments
 - The admin web opens with the latest changes and the time of the last backup
 - A timeline of all changes across the whole memory, newest first, or one line per day and record
 - An agent can stamp a record as checked against reality, and the stamp is kept apart from the date of the last edit
@@ -71,6 +81,7 @@ Each AI tool remembers things its own way, and none of them share:
 
 **Security and backups**
 - One SQLite file, encrypted with AES-GCM. The key comes from your passphrase through scrypt and is kept only in RAM
+- When an agent opens an attached file, the memory makes a temporary copy that only its own account on the computer can read, and removes it after a day
 - A backup is a copy of that file, safe on a NAS, a USB disk or a cloud folder: without the passphrase nobody can read it
 - Automatic export after changes and on a schedule, download in the browser, and import of a backup while the memory runs
 - One port: the admin web at `/`, MCP at `/mcp`. Who may connect (IP ranges, host names, a trusted reverse proxy) and HTTPS (self-signed or your own certificate) are set in the admin web
