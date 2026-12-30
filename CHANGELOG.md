@@ -4,6 +4,12 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [Unreleased]
+
+### Fixed
+- The graph no longer shrinks into a small clump in the middle after it opens. It fills the
+  space, and the names of records do not cover each other.
+
 ## [1.11.0] — 2026-12-30
 
 ### Added

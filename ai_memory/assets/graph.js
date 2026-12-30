@@ -42,6 +42,9 @@
     var nodeById = {};
     var adj = {};
     var focusId = opts.focusId || null;
+    // The largest a label gets in graph units (draw() makes it smaller as you zoom in).
+    var LABEL_FONT = "500 13px system-ui, -apple-system, sans-serif";
+    var LABEL_HEIGHT = 18;
     var highlightQuery = "";
     var hovered = null;
     var dragged = null;
@@ -56,7 +59,6 @@
     var height = 400;
     var dpr = window.devicePixelRatio || 1;
     var alpha = 0;
-    var ticks = 0;
     var autoFitPending = false;
     var rafId = null;
     var destroyed = false;
@@ -123,23 +125,33 @@
       return false;
     }
 
+    // Half the width of what a node takes up: its circle or its label, whichever is wider.
+    function halfWidth(n) {
+      return Math.max(nodeRadius(n), n.labelWidth / 2);
+    }
+
     function fitView() {
+      placeView();
+      draw();
+    }
+
+    function placeView() {
       if (!nodes.length) {
         tx = 0;
         ty = 0;
         scale = 1;
-        draw();
         return;
       }
       var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (var i = 0; i < nodes.length; i++) {
         var n = nodes[i];
-        if (n.x < minX) minX = n.x;
-        if (n.x > maxX) maxX = n.x;
+        var hw = halfWidth(n);
+        if (n.x - hw < minX) minX = n.x - hw;
+        if (n.x + hw > maxX) maxX = n.x + hw;
         if (n.y < minY) minY = n.y;
         if (n.y > maxY) maxY = n.y;
       }
-      var pad = 56;
+      var pad = 36;
       var spanX = Math.max(80, maxX - minX + pad * 2);
       var spanY = Math.max(80, maxY - minY + pad * 2);
       scale = Math.max(0.25, Math.min(2.2, Math.min(width / spanX, height / spanY)));
@@ -147,7 +159,6 @@
       var cy = (minY + maxY) / 2;
       tx = -cx * scale;
       ty = -cy * scale;
-      draw();
     }
 
     function showEmpty(msg) {
@@ -211,8 +222,8 @@
 
       for (var i = 0; i < nCount; i++) {
         var a = nodes[i];
-        a.fx = -a.x * gravity;
-        a.fy = -a.y * gravity;
+        a.fx = -a.x * gravity * alpha;
+        a.fy = -a.y * gravity * alpha;
       }
 
       for (var i2 = 0; i2 < nCount; i2++) {
@@ -268,11 +279,44 @@
         node.y += node.vy;
       }
 
+      separateLabels();
+
       alpha *= 0.985;
-      ticks += 1;
-      if (autoFitPending && ticks >= 40) {
-        autoFitPending = false;
-        fitView();
+      // Keep everything in view until the layout settles or the user takes over.
+      if (autoFitPending) {
+        placeView();
+        if (alpha < 0.004) autoFitPending = false;
+      }
+    }
+
+    // Push apart nodes whose circles or labels overlap, along the shorter way out.
+    function separateLabels() {
+      for (var i = 0; i < nodes.length; i++) {
+        var a = nodes[i];
+        var ra = nodeRadius(a);
+        for (var j = i + 1; j < nodes.length; j++) {
+          var b = nodes[j];
+          var dx = b.x - a.x;
+          var ox = halfWidth(a) + halfWidth(b) + 8 - Math.abs(dx);
+          if (ox <= 0) continue;
+          var rb = nodeRadius(b);
+          var dy = b.y - a.y;
+          // The label hangs below its circle, so the upper node needs the room.
+          var oy = ra + rb + LABEL_HEIGHT + 4 - Math.abs(dy);
+          if (oy <= 0) continue;
+          var mx = 0;
+          var my = 0;
+          if (ox < oy) mx = (dx < 0 ? -1 : 1) * ox * 0.25;
+          else my = (dy < 0 ? -1 : 1) * oy * 0.25;
+          if (a !== dragged) {
+            a.x -= mx;
+            a.y -= my;
+          }
+          if (b !== dragged) {
+            b.x += mx;
+            b.y += my;
+          }
+        }
       }
     }
 
@@ -413,6 +457,7 @@
       var rawNodes = (data && data.nodes) || [];
       var rawLinks = (data && data.links) || [];
       var golden = Math.PI * (3 - Math.sqrt(5));
+      ctx.font = LABEL_FONT;
 
       for (var i = 0; i < rawNodes.length; i++) {
         var rn = rawNodes[i];
@@ -436,6 +481,7 @@
           namespace: rn.namespace,
           name: rn.name,
           label: rn.label || rn.name,
+          labelWidth: ctx.measureText(rn.label || rn.name).width,
           description: rn.description || "",
           tags: rn.tags || [],
           x: x,
@@ -475,7 +521,6 @@
         showEmpty("");
       }
 
-      ticks = 0;
       autoFitPending = true;
       alpha = 1;
       schedule();
@@ -506,6 +551,7 @@
 
     function onMouseDown(ev) {
       if (ev.button !== 0) return;
+      autoFitPending = false;
       var p = getPointer(ev);
       pointerStart = p;
       dragMoved = false;
@@ -589,6 +635,7 @@
 
     function onWheel(ev) {
       ev.preventDefault();
+      autoFitPending = false;
       var p = getPointer(ev);
       var before = toWorld(p.x, p.y);
       var factor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
@@ -599,6 +646,7 @@
     }
 
     function zoomBy(factor) {
+      autoFitPending = false;
       scale = Math.max(0.2, Math.min(4.5, scale * factor));
       draw();
     }
