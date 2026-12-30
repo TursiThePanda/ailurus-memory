@@ -880,6 +880,14 @@ class SecureStore:
                     r["match"] = m
         return out
 
+    def known_words(self, query: str, namespaces: list[str] | None = None, *,
+                    type: str | None = None, tags: list[str] | None = None,
+                    agent: str | None = None, readable=None) -> float:
+        """What part of the query stands in the records that fit (words.Index.known)."""
+        allowed = self._matching(namespaces, type, tags, agent, readable)
+        with self._lock:
+            return self._words.known(query, allowed)
+
     def excerpt(self, namespace: str, name: str, query: str, chars: int) -> dict | None:
         """Where a record's text has the words of the query (words.excerpt)."""
         rec = self.text(namespace, name)

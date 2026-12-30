@@ -39,6 +39,8 @@ private repository; their entries are summaries of its history.
   for the record under the pointer. The colour of a dot is the type of the record.
 - `memory_search` joins both searches when the meaning model is installed. `found_by` in a hit
   says which one found it. `score` has a different scale than before.
+- A question may be in another language than the records. Checked for English, Czech, German,
+  French, Polish, Spanish and Italian; the numbers are in the user guide.
 
 ### Fixed
 - Search by meaning used the old text of a record after `memory_edit`, `memory_revert` and

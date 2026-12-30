@@ -165,6 +165,23 @@ class Index:
                         found[k] = found.get(k, 0) + n * worth
         return found
 
+    def known(self, query: str, allowed: set) -> float:
+        """How much of the query (0 to 1, by length) is words that stand in the visible
+        records. Low means it is asked in another language than the records are written in."""
+        all_ = have = 0
+        for term in terms_of(query):
+            size = sum(map(len, term))
+            all_ += size
+            for w in term:
+                forms = [w]
+                if len(term) == 1 and w.isalpha() and len(w) >= MIN_PREFIX:
+                    forms = self._starting(w)
+                if not any(k in allowed for f in forms for k in self.post.get(f, ())):
+                    break
+            else:
+                have += size
+        return have / all_ if all_ else 0.0
+
     def search(self, query: str, allowed: set) -> list[tuple[object, float]]:
         """(key, score) of the matching records among `allowed`, best first."""
         terms = terms_of(query)

@@ -115,6 +115,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           [h["name"] for h in s.search("merger", agent="claude", readable=may, limit=1)]
           == ["mine"])
 
+    # --- how much of a question the records know ---
+    known = lambda q: s.known_words(q, agent="claude", readable=may)  # noqa: E731
+    check("a question in the words of the records is known", known("merger lists") == 1.0)
+    check("one in another language is not", known("fusione elenchi") == 0.0)
+    check("half of it is half", known("merger xxxxxx") == 0.5)
+    check("words of hidden records do not count", known("Initech") == 0.0)
+
     with open(path, "rb") as fh:
         raw = fh.read()
     check("no word reaches the disk", b"capybara" not in raw.lower() and b"narwhal" not in raw)

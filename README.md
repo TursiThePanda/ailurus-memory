@@ -32,7 +32,7 @@ Each AI tool remembers things its own way, and none of them share:
 
 **Records**
 - Notes in Markdown, each with a name, a one-line description, a type and tags, kept in namespaces: `shared` for everyone, one per agent, and any you add
-- Search by words and by meaning in one, with a small multilingual model that runs inside the program, offline, with no GPU. A question in Czech finds a record written in English, and each hit shows the place in the record
+- Search by words and by meaning in one, with a small multilingual model that runs inside the program, offline, with no GPU. A question in Czech, German, French, Polish, Spanish or Italian finds a record written in English, and each hit shows the place in the record
 - Long records come back as an outline first, so an agent reads one section instead of the whole thing, and can rewrite or extend one section the same way
 - A warning when a new record covers the same ground as an existing one
 - Files attached to a record: a photo, a diagram, a screenshot of an error

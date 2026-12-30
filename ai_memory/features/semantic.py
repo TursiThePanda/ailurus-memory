@@ -368,11 +368,14 @@ def joined(store, query: str, *, limit: int = 10, namespaces: list[str] | None =
     known = store.matching(**kw)
     by_words = store.search(query, limit=depth, **kw)
     ranked = _ranked(store, query, depth, JOIN_THRESHOLD, agent, readable, known.keys())
+    # A question in another language than the records matches only words that happen to look
+    # the same, so the word search gets as much say as there are words it knows.
+    trust = store.known_words(query, **kw)
     points: dict = {}
-    for hits in (by_words, [h for h, _ in ranked]):
+    for hits, say in ((by_words, trust), ([h for h, _ in ranked], 1.0)):
         for place, h in enumerate(hits, 1):
             key = (h["namespace"], h["name"])
-            points[key] = points.get(key, 0) + 1 / (JOIN_K + place)
+            points[key] = points.get(key, 0) + say / (JOIN_K + place)
     worded = {(h["namespace"], h["name"]) for h in by_words}
     meant = {(h["namespace"], h["name"]): place for h, place in ranked}
     out = []

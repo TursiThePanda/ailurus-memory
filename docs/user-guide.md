@@ -582,7 +582,21 @@ The download is a deliberate, user-run step. **Nothing else in this project open
 
 **The whole record is searched (since 1.12).** Each record has one vector for its beginning, used for look-alikes, and one for each piece of its text of up to 900 characters, cut at headings and paragraphs. A record counts as its best piece, minus a little for having many: without that, long records push out the right ones. The server renews the vectors in the background after every change and computes only the pieces that changed. After an update to 1.12 it goes through all records once; on a slow machine that can take a while, and searching works meanwhile.
 
-**Both searches as one.** `memory_search` gives a record points for its place in the word search and in the meaning search and adds them up. On 44 questions in Czech and English over 66 public texts, the right record was among the first ten for 38 of them, against 5 for the word search and 36 for the meaning search of 1.11. A single word, an address, a path or an entity id is looked up by words only.
+**Both searches as one.** `memory_search` gives a record points for its place in the word search and in the meaning search and adds them up. The word search counts for as much as there are words of the question in the records, because a question in another language matches only words that happen to look the same. On 44 questions in Czech and English over 66 public texts, the right record was among the first ten for 39 of them, against 5 for the word search and 36 for the meaning search of 1.11. A single word, an address, a path or an entity id is looked up by words only.
+
+**Asking in another language.** The records do not have to be in the language of the question. Its authors trained the model on more than 50 languages. Measured with the same 16 questions in seven languages over 66 texts in English, the right record came up this often:
+
+| Language of the question | First | Among the first ten |
+| --- | --- | --- |
+| English | 10 | 15 |
+| French | 12 | 15 |
+| German | 10 | 15 |
+| Spanish | 10 | 16 |
+| Italian | 8 | 15 |
+| Czech | 6 | 13 |
+| Polish | 6 | 15 |
+
+This is a small test, good for seeing that a language works, not for ranking the languages. Records written in other languages than English were not measured. Without the model only the word search is left, and that does not translate.
 
 Three design points worth knowing:
 - **The word index lives in memory only.** A list of words beside an encrypted store would give the content away. It is built after unlocking, and it counts only the records the asking agent may read, so a score does not tell how many hidden records use a word.
