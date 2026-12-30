@@ -4,9 +4,16 @@
 
 A shared, encrypted memory for your AI agents. Claude Code, LM Studio, Gemini CLI and anything else that speaks MCP read and write the same notes, each agent with its own key and its own permissions, and you can see and edit all of it in an admin web. It runs on your own machine or server, as one process with one encrypted file.
 
-David designs, decides and tests Ailurus Memory. The code is written by an AI (Claude).
+I design Ailurus Memory, decide what goes into it and test it. An AI (Claude) writes the code.
 
 *Ailurus* is the red panda's genus. The program itself is called `ai-memory`.
+
+If you like it, please give it a star. Stars help other people find the app, and they keep me going. If something is broken or missing, [open an issue](https://github.com/TursiThePanda/ailurus-memory/issues/new) and tell me. You can also write what you would like to see in a future release.
+
+I also make two apps for the Mac, and Ailurus Memory helped a lot with the development of both:
+
+- [Bamboo Files](https://github.com/TursiThePanda/bamboo-files), a file manager. Try it if you work with servers and network folders, or if you miss Windows Explorer.
+- [Bamboo Pictures](https://github.com/TursiThePanda/bamboo-pictures), a photo library. Try it if you have a lot of photos in folders: they stay where they are, and you get albums, search, basic editing and a search for duplicates.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/records-dark.png">
