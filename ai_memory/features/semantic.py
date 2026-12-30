@@ -10,9 +10,23 @@ the caller falls back to the deterministic checks, which always work.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import threading
 
 from ai_memory.features import embed
+from ai_memory.features import sections
+from ai_memory.features import words
+
+# A record has one vector for its beginning (what it is about: look-alikes, overlaps and
+# the warning on write use that one) and one for every piece of its text, so that search
+# also finds what stands far down in a long record. Change SPLIT whenever `pieces` cuts
+# the text differently; stored pieces of another number are made again.
+SPLIT = 1
+PIECE_CHARS = 900      # about what the model reads at once (embed.MAX_TOKENS)
+BATCH = 8              # small: this may share a NAS with other containers
+
+
 def fingerprint(record: dict) -> str:
     """Hash of the exact text that gets embedded, AND of the model that embeds it.
 
@@ -32,6 +46,65 @@ def fingerprint(record: dict) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
+def pieces(record: dict) -> list[tuple[int, str]]:
+    """The whole text cut at headings, then at paragraphs: (position, text to embed).
+    Each piece starts with the record's name and its heading, because "restart it twice"
+    means nothing without knowing what."""
+    content = record.get("content") or ""
+    about = record.get("name", "").replace("-", " ")
+    out = []
+    for title, start, end in sections.spans(content):
+        while start < end:
+            stop = end
+            if end - start > PIECE_CHARS:
+                near, far = start + PIECE_CHARS // 2, start + PIECE_CHARS
+                for sep in ("\n\n", "\n", ". ", " "):
+                    at = content.rfind(sep, near, far)
+                    if at > 0:
+                        stop = at + len(sep)
+                        break
+                else:
+                    stop = far
+            text = content[start:stop].strip()
+            if text:
+                out.append((start, "\n".join(filter(None, (about, title, text)))))
+            start = stop
+    return out
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(f"{embed.MODEL_ID}\n{text}".encode("utf-8")).hexdigest()[:12]
+
+
+def _parts_current(parts: dict | None, hashes: list[str]) -> bool:
+    return bool(parts) and parts.get("s") == SPLIT and parts.get("h") == hashes
+
+
+def _is_current(entry: dict | None, record: dict) -> bool:
+    return (entry is not None and entry["fp"] == fingerprint(record)
+            and entry.get("m") == embed.MODEL_ID
+            and _parts_current(entry.get("parts"), [_hash(x) for _, x in pieces(record)]))
+
+
+def _embed_parts(texts: list[str], old: dict | None) -> dict:
+    """Vectors of the pieces as whole numbers from -127 to 127, a quarter of the size of
+    floats. A piece whose text did not change keeps the vector it has."""
+    import numpy as np
+    hashes = [_hash(x) for x in texts]
+    have = {}
+    if old and old.get("s") == SPLIT:
+        raw = base64.b64decode(old["v"])
+        have = {h: raw[i * embed.DIM:(i + 1) * embed.DIM] for i, h in enumerate(old["h"])}
+    todo = [(h, x) for h, x in dict(zip(hashes, texts)).items() if h not in have]
+    for i in range(0, len(todo), BATCH):
+        chunk = todo[i:i + BATCH]
+        for (h, _), v in zip(chunk, embed.embed([x for _, x in chunk])):
+            have[h] = np.rint(v * (127 / max(float(np.abs(v).max()), 1e-9))
+                              ).astype(np.int8).tobytes()
+    return {"s": SPLIT, "h": hashes,
+            "v": base64.b64encode(b"".join(have[h] for h in hashes)).decode()}
+
+
 def reindex(store, *, force: bool = False, progress=None) -> dict:
     """Embed records that have no vector, or whose vector is out of date.
 
@@ -40,31 +113,27 @@ def reindex(store, *, force: bool = False, progress=None) -> dict:
     """
     records = store.dump()
     known = store.vectors()
-    # Three reasons to embed a record: it has no vector, its text changed, or its
-    # vector came from a different model. The last one is checked explicitly rather
-    # than left to the fingerprint — the model id is part of that hash, so in practice
-    # they agree, but a rebuild must not depend on two things agreeing when one of them
-    # can be checked directly.
+    # Out of date: the text changed, the vector came from a different model, or the
+    # pieces are missing (written before 1.12) or were cut by other rules.
     todo = [r for r in records
-            if force
-            or (r["namespace"], r["name"]) not in known
-            or known[(r["namespace"], r["name"])]["fp"] != fingerprint(r)
-            or known[(r["namespace"], r["name"])].get("m") != embed.MODEL_ID]
-
-    if not todo:
-        return {"indexed": 0, "skipped": len(records), "total": len(records)}
-
-    batch = 16  # small: this may share a NAS with other containers
-    for i in range(0, len(todo), batch):
-        chunk = todo[i:i + batch]
-        vectors = embed.embed([embed.text_for(r) for r in chunk])
-        for record, vector in zip(chunk, vectors):
-            store.set_vector(record["namespace"], record["name"], vector,
-                             fingerprint(record), model=embed.MODEL_ID)
+            if force or not _is_current(known.get((r["namespace"], r["name"])), r)]
+    for i, record in enumerate(todo, 1):
+        _index(store, record, known.get((record["namespace"], record["name"])), force)
         if progress:
-            progress(min(i + batch, len(todo)), len(todo))
-
+            progress(i, len(todo))
     return {"indexed": len(todo), "skipped": len(records) - len(todo), "total": len(records)}
+
+
+def _index(store, record: dict, old: dict | None, force: bool = False) -> None:
+    fp = fingerprint(record)
+    if not force and old and old["fp"] == fp and old.get("m") == embed.MODEL_ID:
+        vector = old["v"]
+    else:
+        vector = embed.embed([embed.text_for(record)])[0]
+    parts = _embed_parts([x for _, x in pieces(record)],
+                         None if force else (old or {}).get("parts"))
+    store.set_vector(record["namespace"], record["name"], vector, fp,
+                     model=embed.MODEL_ID, parts=parts)
 
 
 def usable(vectors: dict) -> dict:
@@ -88,14 +157,62 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
-def index_one(store, namespace: str, name: str, description: str, content: str) -> bool:
-    """Embed one record and store its vector. False when the model is not installed."""
+def index_one(store, namespace: str, name: str, description: str, content: str,
+              *, pieces_later: bool = False) -> bool:
+    """Embed one record and store its vectors. False when the model is not installed.
+    `pieces_later` does only the first vector and leaves the pieces to the Worker."""
     if not embed.is_ready():
         return False
-    record = {"name": name, "description": description, "content": content}
-    store.set_vector(namespace, name, embed.embed([embed.text_for(record)])[0],
-                     fingerprint(record), model=embed.MODEL_ID)
+    record = {"namespace": namespace, "name": name, "description": description,
+              "content": content}
+    old = store.vector(namespace, name)
+    if pieces_later:
+        store.set_vector(namespace, name, embed.embed([embed.text_for(record)])[0],
+                         fingerprint(record), model=embed.MODEL_ID,
+                         parts=(old or {}).get("parts"))
+    else:
+        _index(store, record, old)
     return True
+
+
+class Worker:
+    """Keeps the vectors in step with the records, in the background.
+
+    The store says when a record changed (`store.changed`), whatever changed it: an agent,
+    the admin web, a restore. Until 1.11.0 each tool had to renew the vector itself, and
+    edit, revert and move did not. The first round also catches up on everything an older
+    version left behind."""
+
+    SETTLE_SECONDS = 1.0   # several saves in a row are one round
+
+    def __init__(self, store) -> None:
+        self.store = store
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> bool:
+        if self._thread is not None or not embed.is_ready():
+            return False
+        self.store.changed.set()
+        self._thread = threading.Thread(target=self._loop, daemon=True,
+                                        name="ai-memory-vectors")
+        self._thread.start()
+        self.store.vectors_in_background = True
+        return True
+
+    def _loop(self) -> None:
+        import time
+        while True:
+            self.store.changed.wait()
+            time.sleep(self.SETTLE_SECONDS)
+            self.store.changed.clear()
+            try:
+                reindex(self.store)
+            except Exception as e:  # must never take the server down
+                if self.store.closed:
+                    return
+                print(f"[ai-memory] renewing the search vectors failed: {e}", flush=True)
+                time.sleep(60)
+                self.store.changed.set()
 
 
 def _readable(vectors: dict, readable) -> dict:
@@ -146,23 +263,55 @@ def overlaps(store, *, threshold: float = 0.65, limit: int = 20,
 
 
 def search(store, query: str, *, limit: int = 10, threshold: float = 0.25,
-           agent: str | None = None) -> list[dict]:
+           agent: str | None = None, readable=None, excerpt: int = 0) -> list[dict]:
     """Semantic search: finds records by meaning, where the word search finds none.
 
     Complements `store.search()` rather than replacing it — exact terms (an IP, an
     entity id, a token) are what the keyword search is good at, and this is worse at
-    them.
+    them. A record counts as its best piece. `readable(namespace)` is the caller's ACL,
+    applied before the limit. `excerpt` adds `match`: the section and about that many
+    characters of the piece that fits.
     """
-    vectors = usable(store.vectors(agent=agent))
+    import numpy as np
+    vectors = _readable(usable(store.vectors(agent=agent)), readable)
     if not vectors:
         return []
-    q = embed.embed([query])[0].tolist()
-    hits = [
-        {"namespace": ns, "name": nm, "score": round(_cosine(q, data["v"]), 3)}
-        for (ns, nm), data in vectors.items() if _cosine(q, data["v"]) >= threshold
-    ]
-    hits.sort(key=lambda h: h["score"], reverse=True)
-    return hits[:limit]
+    q = embed.embed([query])[0]
+    keys = list(vectors)
+    score = np.array([vectors[k]["v"] for k in keys], dtype=np.float32) @ q
+    best = [None] * len(keys)
+    raw, owner, number = [], [], []
+    for i, k in enumerate(keys):
+        parts = vectors[k].get("parts")
+        if parts and parts.get("s") == SPLIT and parts["h"]:
+            raw.append(base64.b64decode(parts["v"]))
+            owner += [i] * len(parts["h"])
+            number += range(len(parts["h"]))
+    if raw:
+        m = np.frombuffer(b"".join(raw), dtype=np.int8).reshape(-1, embed.DIM).astype(np.float32)
+        for i, n, x in zip(owner, number, (m @ q) / np.linalg.norm(m, axis=1)):
+            if x > score[i]:
+                score[i], best[i] = x, n
+    hits = []
+    for i in np.argsort(-score, kind="stable"):
+        if len(hits) >= limit or score[i] < threshold:
+            break
+        ns, name = keys[i]
+        rec = store.text(ns, name, agent=agent)
+        if rec is None:  # deleted in this very moment
+            continue
+        hit = {"namespace": ns, "name": name, "score": round(float(score[i]), 3),
+               "description": rec["description"]}
+        if excerpt and best[i] is not None:
+            found = pieces(rec)
+            # a record changed a moment ago can have other pieces than its vectors
+            if (best[i] < len(found)
+                    and _hash(found[best[i]][1]) == vectors[keys[i]]["parts"]["h"][best[i]]):
+                pos = found[best[i]][0]
+                hit["match"] = {**sections.at(rec["content"], pos),
+                                "text": words.cut(rec["content"], pos, excerpt)}
+        hits.append(hit)
+    return hits
 
 
 def index_status(store) -> dict:
@@ -174,7 +323,7 @@ def index_status(store) -> dict:
         entry = known.get((r["namespace"], r["name"]))
         if entry is None:
             missing += 1
-        elif entry["fp"] != fingerprint(r):
+        elif not _is_current(entry, r):
             stale += 1
     return {"total": len(records), "indexed": len(records) - missing,
             "missing": missing, "stale": stale,

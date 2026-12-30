@@ -995,7 +995,8 @@ def _restore_records(ids: list[str]) -> tuple[int, list[str]]:
         n += 1
         try:  # deleting dropped the vector; the record is back either way
             semantic.index_one(STORE, m["namespace"], m["name"], m["description"],
-                               STORE.read(m["namespace"], m["name"])["content"])
+                               STORE.read(m["namespace"], m["name"])["content"],
+                               pieces_later=STORE.vectors_in_background)
         except Exception:
             pass
     return n, failed

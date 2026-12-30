@@ -22,6 +22,7 @@ from contextvars import ContextVar
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from ai_memory.features import clock
 from ai_memory.features import export
@@ -34,7 +35,7 @@ from ai_memory.features import timeline
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.core import paths
-from ai_memory.core.store import SecureStore, slugify
+from ai_memory.core.store import SecureStore, rev, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -69,6 +70,13 @@ from ai_memory.core.version import __version__
 mcp = MCPServer("ai-memory", version=__version__, instructions=INSTRUCTIONS)
 
 
+# memory_attachment_get writes a file and memory_lint can record a decision: not here
+READ_ONLY = {"memory_read", "memory_list", "memory_search", "memory_semantic_search",
+             "memory_similar", "memory_overlaps", "memory_tags", "memory_history",
+             "memory_audit", "memory_attachments", "get_backlinks",
+             "get_graph_neighborhood"}
+
+
 def tool(fn):
     """Register an MCP tool whose refusals the agent can read.
 
@@ -81,7 +89,10 @@ def tool(fn):
             return fn(*args, **kwargs)
         except (ValueError, LookupError, FileNotFoundError, PermissionError) as e:
             raise ToolError(str(e)) from e
-    mcp.tool()(call)
+    # Says which tools only look, so a client need not ask the user before each search.
+    # The rest carries no hint: every change can be undone from the history.
+    mcp.tool(annotations=ToolAnnotations(read_only_hint=True)
+             if fn.__name__ in READ_ONLY else None)(call)
     return fn
 
 
@@ -365,7 +376,8 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
     """
     try:
         from ai_memory.features import semantic
-        if not semantic.index_one(STORE, namespace, name, description, content):
+        if not semantic.index_one(STORE, namespace, name, description, content,
+                                  pieces_later=STORE.vectors_in_background):
             return []
         return semantic.similar_to(STORE, namespace, name, limit=3,
                                    threshold=WRITE_SIMILAR_THRESHOLD, agent=_viewer(),
@@ -374,43 +386,45 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
         return []
 
 
+def _renew(namespace: str, name: str) -> None:
+    """The record's text changed: renew its vectors, unless the Worker already does."""
+    if STORE.vectors_in_background:
+        return
+    now = STORE.text(namespace, name)
+    if now:
+        _reindex(namespace, name, now["description"], now["content"])
+
+
 @tool
 def memory_write(content: str, description: str, namespace: str | None = None,
                  name: str | None = None, type: str | None = None,
                  tags: list[str] | None = None,
                  new_tags: list[str] | None = None, note: str | None = None,
                  due: str | None = None, about: list[str] | None = None) -> dict:
-    """Store a new memory (or overwrite one with the same name). Without a namespace
-    it goes into your own.
+    """Store a new memory, or overwrite the one with this name. Without a namespace it
+    goes into your own.
 
-    `note`: one sentence on WHY, like a commit message ("deploy failed, rolled back").
-    memory_audit shows it, so the timeline says what happened and not just what was
-    saved. Give it on every write.
+    `note`: one sentence on WHY, like a commit message. memory_audit shows it. Give it
+    on every write.
 
-    Tags must already exist — memory_tags returns the list. You may create a new tag
-    only after the user approves it, and you must name it in `new_tags`. Prefer
-    hierarchical tags (e.g. `category/subcategory`) when they fit the taxonomy, and
-    link related records with `[[existing-name]]` or `[[namespace/name]]`.
+    `description`: under ~300 characters: the subject, its current state, where to read
+    on. It comes back with every search hit; history belongs in `content` under a `##`
+    heading.
 
-    Keep `description` under ~300 characters: what the subject is, its current state,
-    where to read on. It is returned with every search hit and list entry; history
-    and version lists belong in `content` under a `##` heading.
+    Tags must exist (memory_tags); a new one needs the user's approval and goes into
+    `new_tags`. Prefer hierarchical tags (`category/subcategory`). Link related records
+    with `[[name]]` or `[[namespace/name]]`.
 
-    If the new record looks like one that already exists, the result carries a
-    `similar` list. The write still happened — read it as "go and check", and if the
-    two really are the same subject, fold them together with memory_update and delete
-    the loser rather than leaving both.
+    `similar` in the reply names records that look alike. The write still happened: go
+    and check, and if they are one subject, merge them with memory_update and delete
+    the loser.
 
-    A REMINDER is a record the memory brings up later by itself. Pass `due` (ISO date,
-    e.g. "2026-12-15") and/or `about` (records it concerns, e.g. ["shared/project-x"]);
-    the type becomes 'reminder'. `due` may also be "today", "tomorrow", "+3d", "+2w",
-    counted from the SERVER's date; the reply's `reminder_status` says what the server
-    made of it. `description` is what will be shown, so write it as the thing to say.
-    A due one arrives at the top of every agent's instructions on connect and as
-    `reminders_due` on tool responses; one with `about` comes back in `reminders` when
-    that record is read or written. It is not an alarm: it comes up the next time an
-    agent uses the memory. Create one whenever something should come up again later;
-    when it has been dealt with, memory_update(..., done=true)."""
+    A REMINDER comes back later by itself: at the top of every agent's instructions and
+    as `reminders_due` once it is due, or in `reminders` when a record it is `about` is
+    read or written. Pass `due` (ISO date, "today", "tomorrow", "+3d", "+2w", by the
+    SERVER's date) and/or `about` (["shared/project-x"]). `description` is what is shown,
+    so write it as the thing to say. It is not an alarm. When it has been dealt with:
+    memory_update(..., done=true)."""
     ns = namespace or _agent() or "shared"
     _enforce(ns, "w")
     asked = due is not None or about is not None
@@ -454,21 +468,37 @@ def memory_update(namespace: str, name: str, content: str | None = None,
                   tags: list[str] | None = None,
                   new_tags: list[str] | None = None, note: str | None = None,
                   due: str | None = None, about: list[str] | None = None,
-                  done: bool | None = None) -> dict:
-    """Update an existing memory (including a foreign or shared one). Records you as
-    updated_by; the history is kept. The same tag rules as memory_write apply. Link
-    related records with `[[existing-name]]` or `[[namespace/name]]` and prefer
-    existing hierarchical tags (`category/subcategory`) where they fit.
+                  done: bool | None = None, section: str | None = None,
+                  append: bool = False, if_rev: str | None = None) -> dict:
+    """Update an existing memory, also a foreign or shared one. Only what you pass
+    changes; the history is kept. Tags, links and `note` work as in memory_write; give
+    `note` on every update. When the state changes, rewrite `description` to the current
+    state instead of appending the news to it.
 
-    When the state changes, rewrite `description` to the current state (under ~300
-    characters) rather than appending the news to it.
+    To change a part, do not send the whole record:
+    * `section="Status"`: `content` replaces only that section (exact heading, or a part
+      that fits one). The heading stays unless you send one. Empty `content` removes it.
+    * `append=true`: `content` is added at the end of `section`, or of the record. A new
+      section is `append=true` with content starting `## Title`.
 
-    `note`: one sentence on WHY this change, like a commit message; memory_audit shows
-    it. Give it on every update.
+    `if_rev`: the `rev` you got from memory_read. If someone changed the text since,
+    nothing is saved and you are told. Give it when you send a whole new text.
 
-    For a reminder: `done=true` once it has been dealt with (it stops being delivered
-    and stays findable), or a new `due` ("+1d" postpones it) / `about` to move it."""
+    For a reminder: `done=true` once it has been dealt with, or a new `due` ("+1d"
+    postpones it) / `about`."""
     _enforce(namespace, "w")
+    if section is not None or append:
+        if content is None:
+            raise ValueError("`section` and `append` say where `content` goes; give it too")
+        text = STORE.text(namespace, name, agent=_viewer())
+        if text is None:
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+        if append and not content.strip():
+            raise ValueError("there is nothing to append")
+        # the store saves only if the text is still the one this was worked out from
+        if_rev = if_rev or rev(text["content"])
+        content = (sections.append(text["content"], content, section) if append
+                   else sections.replace(text["content"], section, content))
     reminder = None
     if (due is not None or about is not None or done is not None
             or type == reminders.TYPE):
@@ -487,12 +517,12 @@ def memory_update(namespace: str, name: str, content: str | None = None,
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
                        content=content, description=description, type=type,
                        tags=tags, new_tags=new_tags, note=note, reminder=reminder,
-                      _viewer=_viewer())
-    # Re-embed, but say nothing about look-alikes: updating an existing record is the
-    # behaviour the duplicate warning is trying to encourage, and warning here would
-    # nag about the very thing we asked for.
-    full = STORE.read(namespace, name, agent=_viewer())
-    _reindex(out["namespace"], out["name"], full["description"], full["content"])
+                       _viewer=_viewer(), if_rev=if_rev)
+    # Says nothing about look-alikes: updating an existing record is the behaviour the
+    # duplicate warning is trying to encourage.
+    _renew(out["namespace"], out["name"])
+    if content is not None:
+        out["rev"] = rev(content)
     if reminder is not None:
         out["reminder_status"] = reminders.write_status(STORE, reminder)
     return _with_upkeep(out, out["namespace"], out["name"])
@@ -502,11 +532,9 @@ def memory_update(namespace: str, name: str, content: str | None = None,
 def memory_verify(namespace: str, name: str) -> dict:
     """Stamp a record as checked against reality, right now.
 
-    Call it when you actually confirmed what a record claims — you ran the command,
-    hit the endpoint, saw the service answer. NOT when you merely read the record and
-    it sounded plausible: a verification stamp nobody earned is worse than none,
-    because the staleness check then stops pointing at the records that need looking
-    at. Editing the content clears the stamp automatically."""
+    Only when you actually confirmed it: you ran the command, saw the service answer.
+    NOT when you merely read it and it sounded plausible. Editing the content clears
+    the stamp."""
     _enforce(namespace, "w")
     out = STORE.mark_verified(namespace, name, agent=_agent())
     upkeep.invalidate()  # a stamp does not move the change token
@@ -516,57 +544,53 @@ def memory_verify(namespace: str, name: str) -> dict:
 @tool
 def memory_edit(namespace: str, name: str, find: str, replace: str,
                 expect: int = 1, note: str | None = None) -> dict:
-    """Replace exact text inside a record, without reading the whole thing.
+    """Replace exact text inside a record without reading or sending all of it: a renamed
+    [[link]], one number, a path. To rewrite or extend a section use
+    memory_update(section=...).
 
-    For a small, surgical change to a record too big to pull into context — fixing a
-    renamed [[link]], correcting one number, updating a path. `find` must be an exact
-    substring.
+    `expect` is how many times `find` occurs. If the real count differs, NOTHING is
+    changed and the count comes back.
 
-    `expect` is how many occurrences you believe are there. If the real count differs,
-    NOTHING is changed and the actual count comes back instead. That guard is the whole
-    point: a blind replace across a record you have not read is how a "fix" silently
-    rewrites three other sentences that happened to share a phrase.
-
-    Use memory_update when you are rewriting a record you have read in full.
-
-    `note`: one sentence on WHY, like a commit message; memory_audit shows it.
-    """
+    `note`: one sentence on WHY; memory_audit shows it."""
     _enforce(namespace, "w")
-    rec = STORE.read(namespace, name, agent=_viewer())
-    content = rec.get("content") or ""
+    rec = STORE.text(namespace, name, agent=_viewer())
+    if rec is None:
+        raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+    if not find:
+        raise ValueError("`find` is empty")
+    content = rec["content"]
     found = content.count(find)
     if found != expect:
         return {"changed": False, "found": found, "expected": expect,
                 "detail": f"{find!r} occurs {found} time(s), not {expect} — nothing was "
                           f"changed. Re-check the text, or pass expect={found}."}
-    out = STORE.update(namespace=namespace, name=name, agent=_agent(),
-                       content=content.replace(find, replace), note=note,
-                       _viewer=_viewer())
-    return _with_upkeep({"changed": True, "replacements": found, **out}, namespace, name)
+    new = content.replace(find, replace)
+    out = STORE.update(namespace=namespace, name=name, agent=_agent(), content=new,
+                       note=note, _viewer=_viewer(), if_rev=rev(content))
+    _renew(out["namespace"], out["name"])
+    return _with_upkeep({"changed": True, "replacements": found, **out, "rev": rev(new)},
+                        namespace, name)
 
 
 @tool
 def memory_read(namespace: str, name: str, section: str | None = None,
-                outline: bool = False) -> dict:
+                outline: bool = False, brief: bool = False) -> dict:
     """Read one memory, with metadata and provenance.
 
-    Long records are worth keeping long — the detail is the point — but pulling one
-    into context costs the same whether you needed all of it or one number. So:
+    * `section="..."`: only that section (case-insensitive, part of the heading is
+      enough) plus the text above the first heading, usually the status.
+    * `outline=true`: only the headings with their sizes.
+    * Neither: the whole record; above ~12k characters the outline comes instead.
+    * `brief=true` with `section`: without the list of headings and the text above the
+      first one. For further sections of a record you already have.
 
-    * `outline=True` returns only the `##` headings with their sizes. Cheap way to see
-      what a record covers before deciding what to read.
-    * `section="..."` returns just that section (matched case-insensitively on the
-      heading, substring is enough), plus the text above the first heading, which is
-      usually where the status line lives.
-    * Neither: the whole record. Above ~12k characters it comes back as the outline
-      instead, with a note — ask for the section you want.
-
-    `sections` is present on every response, so you always know what else is there.
-    """
+    `sections` lists what else is there (not with `brief`). `rev` identifies the text,
+    for `if_rev` in memory_update."""
     _enforce(namespace, "r")
     rec = STORE.read(namespace, name, agent=_viewer())
-    return _with_upkeep(sections.shape(rec, section=section, outline=outline),
-                        rec["namespace"], rec["name"])
+    out = sections.shape(rec, section=section, outline=outline, brief=brief)
+    out["rev"] = rev(rec.get("content"))
+    return _with_upkeep(out, rec["namespace"], rec["name"])
 
 
 # How big a single attachment may be. Generous, because the owner's answer to "the database
@@ -654,16 +678,12 @@ def _source_path(file_path: str) -> str:
 @tool
 def memory_attach(namespace: str, name: str, file_path: str,
                   description: str = "") -> dict:
-    """Attach a local file to a memory — a diagram, a photo of the built thing, a
-    screenshot of the error, a datasheet extract.
+    """Attach a local file to a memory: a diagram, a photo, a screenshot, a datasheet.
+    For what cannot be written down; text is searchable and cheap.
 
-    The file is read from disk on the machine running this server (from another machine
-    only out of the server's inbox folder; the error names it), encrypted, and stored inside the memory database, so it travels with it and is covered by the
-    same backup. Returns metadata only.
-
-    Use it for what a record cannot say in words. Do not attach something you could
-    just as well write down — text is searchable and cheap, a picture is neither.
-    """
+    The file is read on the machine running this server (from another machine only out of
+    the server's inbox folder; the error names it) and stored encrypted in the memory.
+    Returns metadata only."""
     _enforce(namespace, "w")
     path = _source_path(file_path)
     if not os.path.isfile(path):
@@ -693,13 +713,11 @@ def memory_attachments(namespace: str, name: str) -> list[dict]:
 @tool
 def memory_attachment_get(namespace: str, name: str, attachment_id: str,
                           save_to: str | None = None) -> dict:
-    """Write one attachment to disk and return its metadata plus the path.
+    """Write one attachment to disk and return its metadata plus the path; open the file
+    yourself if you must see inside it.
 
-    Deliberately a path and not the bytes: an image inlined into the conversation can
-    cost more context than the entire store, and it is usually not needed — knowing a
-    diagram exists is often the whole point. Open the file yourself if you must see
-    inside it. The path is on the server; `save_to` works only on that same machine.
-    Without `save_to` the file is a temporary copy, removed after a day.
+    The path is on the server; `save_to` works only on that same machine. Without it the
+    file is a temporary copy, removed after a day.
     """
     _enforce(namespace, "r")
     if save_to and _elsewhere():
@@ -739,16 +757,24 @@ def memory_list(namespace: str | None = None, type: str | None = None,
     return items
 
 
+MAX_EXCERPT = 1000  # characters per hit; reading the record is cheaper beyond that
+
+
 @tool
 def memory_search(query: str, namespaces: list[str] | None = None, limit: int = 10,
-                  type: str | None = None, tags: list[str] | None = None) -> list[dict]:
-    """Full-text search across memories, optionally narrowed to a type and tags.
-    Returns only records from namespaces you may read."""
-    hits = STORE.search(query, namespaces=namespaces, type=type, tags=tags,
-                        limit=limit * 3 if MODE_HTTP else limit, agent=_viewer())
-    if MODE_HTTP:
-        hits = [h for h in hits if STORE.can(current_agent.get(), h["namespace"], "r")][:limit]
-    return hits
+                  type: str | None = None, tags: list[str] | None = None,
+                  excerpt: int = 160) -> list[dict]:
+    """Word search, best match first, in what you may read. Accents and case do not
+    matter; an address, a path or an entity id is found as a whole. The more of the
+    words a record has, the higher it stands.
+
+    `match` in a hit is the section and the text around the place: read on with
+    memory_read(section=...). `excerpt` is its length in characters, 0 = none.
+    Records are mostly found by the words they are WRITTEN with; for a question in
+    another language or other words use memory_semantic_search."""
+    return STORE.search(query, namespaces=namespaces, type=type, tags=tags, limit=limit,
+                        agent=_viewer(), readable=_can_read,
+                        excerpt=max(0, min(excerpt, MAX_EXCERPT)))
 
 
 @tool
@@ -797,6 +823,7 @@ def memory_move(namespace: str, name: str, to_namespace: str,
     # this in the other order would silently lose them
     moved_files = STORE.move_attachments(namespace, name, to_namespace, target)
     STORE.delete(namespace, name, agent=_agent(), _moved=True)
+    _renew(out["namespace"], out["name"])
     if moved_files:
         out = {**out, "attachments_moved": moved_files}
     return {"moved": f"{namespace}/{name} -> {to_namespace}/{target}", **out}
@@ -807,22 +834,16 @@ def memory_audit(limit: int | None = None, since: str | None = None,
                  agent: str | None = None, namespace: str | None = None,
                  group: str | None = None) -> list[dict]:
     """The timeline: who changed what, when and why, across the whole memory, newest
-    first. Unlike memory_history (a single record) this covers the entire store.
-    `since` is an ISO date, e.g. '2026-07-19'. You only see namespaces you may read.
+    first. `since` is an ISO date, e.g. '2026-07-19'.
 
-    Each row says what the save did: `changed` lists the `##` sections that differ from
-    the previous version ("new" for a first write, "+ Title" / "- Title" for a section
-    added or removed, plus "description" / "tags" / "type"), `chars` is the size
-    difference, and `note` is the writer's own reason when one was given.
+    `changed` lists the `##` sections that differ from the previous version ("new",
+    "+ Title", "- Title", "description", "tags", "type"), `chars` is the size difference,
+    `note` the writer's reason.
 
-    `group="day"` answers "what did we do last week": one entry per day (the server's
-    local date) and record, with the number of saves, who, the notes in order and
-    everything that changed. Use it with `since`.
-
-    `limit` counts saves: 50 by default, 500 when grouped (also the most). When it cut
-    a grouped period short, the oldest day carries `partial: true`: narrow `since` or
-    filter by `namespace`. The timeline is made of writes; a session that saved nothing
-    is not in it."""
+    `group="day"` answers "what did we do last week": one entry per day and record. Use
+    it with `since`. `limit` counts saves: 50 by default, 500 when grouped (the most).
+    `partial: true` on the oldest day means it was cut: narrow `since` or `namespace`.
+    A session that saved nothing is not in it."""
     return timeline.audit(STORE, limit=limit, since=since, agent=agent,
                           namespace=namespace, viewer=_viewer(), group=group,
                           readable=_can_read if MODE_HTTP else None)
@@ -904,12 +925,10 @@ def _semantic_or_hint(fn, *args, **kwargs):
 @tool
 def memory_similar(namespace: str, name: str, limit: int = 5,
                    threshold: float = 0.4) -> dict:
-    """Records covering ground similar to this one, by meaning rather than words.
+    """Records covering ground similar to this one, by meaning.
 
-    Use it BEFORE writing a new record: if something close already exists, update that
-    instead of creating a second record on the same subject. Scores are cosine
-    similarity — around 0.4 is 'related', above 0.75 usually means they should be one
-    record. A 'stale' hit means the record changed since it was indexed."""
+    Around 0.4 is 'related'; above 0.75 usually means they should be one record. Before
+    writing about something new, look for it with memory_semantic_search."""
     _enforce(namespace, "r")
     from ai_memory.features import semantic
     return _semantic_or_hint(
@@ -919,20 +938,19 @@ def memory_similar(namespace: str, name: str, limit: int = 5,
 
 
 @tool
-def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25) -> dict:
-    """Search the memory by MEANING — finds records that share no words with the query.
+def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25,
+                           excerpt: int = 160) -> dict:
+    """Search by MEANING: finds records that share no words with the query, also across
+    languages. For an exact string (an IP, an entity id, a path) memory_search is better.
 
-    Complements memory_search rather than replacing it: for an exact string (an IP, an
-    entity id, a path) the keyword search is better. Use this when you know what you
-    are looking for but not how it was phrased."""
+    `match` and `excerpt` work as in memory_search."""
     from ai_memory.features import semantic
     hits = _semantic_or_hint(
         lambda: semantic.search(STORE, query, limit=limit, threshold=threshold,
-                                agent=_viewer()))
+                                agent=_viewer(), readable=_can_read,
+                                excerpt=max(0, min(excerpt, MAX_EXCERPT))))
     if isinstance(hits, dict):
         return hits
-    if MODE_HTTP:
-        hits = [h for h in hits if STORE.can(_agent(), h["namespace"], "r")]
     return _with_due({"hits": hits})
 
 
@@ -962,7 +980,9 @@ def memory_revert(namespace: str, name: str, version: int) -> dict:
     memory_history, counting only the versions that have content; 0 = oldest,
     -1 = the newest one)."""
     _enforce(namespace, "w")
-    return STORE.revert(namespace, name, version, agent=_agent(), _viewer=_viewer())
+    out = STORE.revert(namespace, name, version, agent=_agent(), _viewer=_viewer())
+    _renew(out["namespace"], out["name"])
+    return out
 
 
 @tool
@@ -1037,6 +1057,8 @@ def main() -> None:
     os.makedirs(os.path.dirname(DB), exist_ok=True)
     STORE = SecureStore(DB, get_passphrase())
     clean_attachment_copies()
+    from ai_memory.features import semantic
+    semantic.Worker(STORE).start()
     _install_dynamic_instructions()
     print(f"[ai-memory] unlocked, store: {DB}")
     mcp.run(transport="stdio")

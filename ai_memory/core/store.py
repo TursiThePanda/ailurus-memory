@@ -13,6 +13,7 @@ no dependency on git.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 import threading
@@ -23,6 +24,7 @@ import os
 
 from ai_memory.core.crypto import Cipher, derive_kek, unwrap_dek, wrap_dek
 from ai_memory.features import links
+from ai_memory.features import words
 
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 PERMS = ("none", "r", "rw")
@@ -39,6 +41,12 @@ class WrongPassphrase(Exception):
 
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def rev(content: str | None) -> str:
+    """Which text a record holds, short enough to send along. Not the time of the last
+    change: that has a resolution of one second, and a new tag moves it too."""
+    return hashlib.sha256((content or "").encode()).hexdigest()[:10]
 
 
 def slugify(text: str) -> str:
@@ -77,6 +85,11 @@ class SecureStore:
         self.path = str(Path(path).expanduser())
         new = not Path(self.path).exists()
         self._lock = threading.Lock()
+        self._words = words.Index()   # both in RAM only, brought up to date on use
+        self._vectors: dict = {}
+        self.changed = threading.Event()     # a record changed; semantic.Worker waits for it
+        self.vectors_in_background = False   # that worker runs
+        self.closed = False
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=5000")  # tolerates the MCP server and the admin web running concurrently
@@ -96,6 +109,16 @@ class SecureStore:
             self.db.close()
             raise
 
+    def text(self, namespace: str, name: str, *, agent: str | None = None) -> dict | None:
+        """name, description and content of a record without counting it as read; None
+        when it does not exist or is hidden from `agent`."""
+        with self._lock:
+            p = self._get_payload(namespace, name)
+        if p is None or not self.can_record(agent, p):
+            return None
+        return {"name": p["name"], "description": p.get("description", ""),
+                "content": p.get("content") or "", "updated": p.get("updated", "")}
+
     def close(self) -> None:
         """Release the database file.
 
@@ -104,6 +127,7 @@ class SecureStore:
         WinError 32. On POSIX the deletion succeeds regardless, which is why this was
         never needed until the project first ran on Windows.
         """
+        self.closed = True
         try:
             self.db.close()
         except Exception:
@@ -320,6 +344,7 @@ class SecureStore:
             "INSERT INTO history (ts, namespace, name_idx, action, agent, nonce, ct)"
             " VALUES (?,?,?,?,?,?,?)",
             (_now(), _safe(namespace), self._idx(namespace, name), action, agent, nonce, ct))
+        self.changed.set()  # the caller commits before it lets go of the lock
 
     # ---------- tags ----------
     def known_tags(self, viewer: str | None = None) -> dict[str, int]:
@@ -444,8 +469,10 @@ class SecureStore:
                new_tags: list[str] | None = None, _trusted: bool = False,
                share: list[str] | None = None, _set_share: bool = False,
                note: str | None = None, reminder: dict | None = None,
-               _viewer: str | None = None) -> dict:
-        """`share` is only honoured together with `_trusted` and `_set_share` — it is
+               _viewer: str | None = None, if_rev: str | None = None) -> dict:
+        """`if_rev` refuses the change when the text is no longer the one the caller read.
+
+        `share` is only honoured together with `_trusted` and `_set_share` — it is
         the user's control, set from the admin web. An agent must never be able to
         widen (or narrow) who can see a record; otherwise a model could simply grant
         itself access to something the user restricted."""
@@ -459,6 +486,10 @@ class SecureStore:
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
             if not self.can_record(None if _trusted else agent, p):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+            if if_rev and if_rev != rev(p.get("content")):
+                raise ValueError(f"{namespace}/{name} was changed by {p.get('updated_by')} at "
+                                 f"{p.get('updated')}, after you read it. Nothing was saved: "
+                                 f"read it again and repeat your change on the new text.")
             if content is not None:
                 p["content"] = content
                 # the body changed, so an earlier "I checked this" no longer covers what
@@ -723,7 +754,7 @@ class SecureStore:
 
     # ---------- vectors ----------
     def set_vector(self, namespace: str, name: str, vector, fingerprint: str,
-                   model: str | None = None) -> None:
+                   model: str | None = None, parts: dict | None = None) -> None:
         """Store one record's embedding, encrypted.
 
         `fingerprint` is a hash of the exact text that was embedded, and it is what
@@ -743,9 +774,18 @@ class SecureStore:
         # shared meaning between them; comparing across would return confident nonsense,
         # which is worse than returning nothing. A vector written before 1.1.0 has no
         # model recorded and is treated as foreign, so it is re-indexed rather than used.
+        # `parts` are the vectors of the pieces of the text (features/semantic.py). They
+        # sit in the same row, so a rename, a move or a delete takes them along, and an
+        # older version that reads this file still finds the vector it knows.
         payload = {"v": [float(x) for x in vector], "fp": fingerprint, "m": model}
+        if parts is not None:
+            payload["parts"] = parts
         nonce, ct = self.cipher.encrypt(payload)
         with self._lock:
+            # computing a vector takes a while; the record may be gone by now
+            if not self.db.execute("SELECT 1 FROM memories WHERE namespace=? AND name_idx=?",
+                                   (_safe(namespace), self._idx(namespace, name))).fetchone():
+                return
             self.db.execute(
                 "INSERT INTO vectors (namespace, name_idx, nonce, ct) VALUES (?,?,?,?)"
                 " ON CONFLICT(namespace, name_idx) DO UPDATE SET"
@@ -767,26 +807,37 @@ class SecureStore:
         than returned. That matters: a vector on its own still leaks roughly what its
         record was about, so per-record permissions have to reach here too.
 
-        Each value is {"v": [...], "fp": ..., "m": ...}; comparing `fp` against the
+        Each value is {"v": [...], "fp": ..., "m": ..., "parts": ...}, kept in RAM and shared
+        between calls: do not change it. Comparing `fp` against the
         current text is how the caller decides whether a vector is stale, and `m` names
         the model that produced it so vectors from different models are never compared
         (see semantic.py — this layer deliberately knows nothing about either).
         """
         with self._lock:
-            mem = [(ns, self.cipher.decrypt(n, c)) for ns, n, c in self.db.execute(
-                "SELECT namespace, nonce, ct FROM memories").fetchall()]
-            visible = {(ns, self._idx(ns, p["name"])): p
-                       for ns, p in mem if self.can_record(agent, p)}
+            self._sync_words()  # names and `share`, without decrypting every record
             rows = self.db.execute("SELECT namespace, name_idx, nonce, ct FROM vectors").fetchall()
-        out = {}
-        for ns, idx, nonce, ct in rows:
-            record = visible.get((ns, idx))
-            if record is None:
-                continue
-            payload = self.cipher.decrypt(nonce, ct)
-            out[(ns, record["name"])] = {"v": payload["v"], "fp": payload.get("fp", ""),
-                                         "m": payload.get("m")}
+            out, held = {}, {}
+            for ns, idx, nonce, ct in rows:
+                doc = self._words.docs.get((ns, idx))
+                if doc is None:
+                    continue
+                old = self._vectors.get((ns, idx))
+                if old is None or old[0] != nonce:
+                    p = self.cipher.decrypt(nonce, ct)
+                    old = (nonce, {"v": p["v"], "fp": p.get("fp", ""), "m": p.get("m"),
+                                   "parts": p.get("parts")})
+                held[(ns, idx)] = old
+                if self.can_record(agent, doc["meta"]):
+                    out[(ns, doc["meta"]["name"])] = old[1]
+            self._vectors = held
         return out
+
+    def vector(self, namespace: str, name: str) -> dict | None:
+        """The stored vector of one record, or None."""
+        with self._lock:
+            row = self.db.execute("SELECT nonce, ct FROM vectors WHERE namespace=? AND name_idx=?",
+                                  (_safe(namespace), self._idx(namespace, name))).fetchone()
+            return self.cipher.decrypt(*row) if row else None
 
     def vector_coverage(self) -> tuple[int, int]:
         """(records with a vector, records total) — how much of the store is indexed."""
@@ -811,33 +862,55 @@ class SecureStore:
 
     def search(self, query: str, *, namespaces: list[str] | None = None,
                limit: int | None = 10, type: str | None = None,
-               tags: list[str] | None = None, agent: str | None = None) -> list[dict]:
-        terms = [t for t in SLUG_RE.split(query.lower()) if t]
-        if not terms:
-            return []
+               tags: list[str] | None = None, agent: str | None = None,
+               excerpt: int = 0, readable=None) -> list[dict]:
+        """Ranked word search (features/words.py). `excerpt` adds, to each hit found in the
+        text, `match`: the section and about that many characters around the place.
+        `readable(namespace)` is the caller's ACL, applied before the ranking."""
         want_tags = set(tags or [])
         with self._lock:
-            rows = self.db.execute("SELECT namespace, nonce, ct FROM memories").fetchall()
-        results = []
-        for ns, nonce, ct in rows:
-            if namespaces and ns not in namespaces:
-                continue
-            p = self.cipher.decrypt(nonce, ct)
-            if not self.can_record(agent, p):
-                continue
-            if type and p.get("type", "note") != type:
-                continue
-            if want_tags and not want_tags <= set(p.get("tags") or []):
-                continue
-            title = f"{p['name']} {p.get('description','')} {' '.join(p.get('tags',[]))}".lower()
-            body = p.get("content", "").lower()
-            score = sum(3 * title.count(t) + body.count(t) for t in terms)
-            if score > 0:
-                r = self._summary(ns, p)
+            may = {r[0] for r in self.db.execute("SELECT DISTINCT namespace FROM memories")}
+        if namespaces:
+            may &= {_safe(n) for n in namespaces}
+        if readable is not None:  # not under the lock: can() takes it too
+            may = {ns for ns in may if readable(ns)}
+        with self._lock:
+            self._sync_words()
+            allowed = set()
+            for key, doc in self._words.docs.items():
+                p = doc["meta"]
+                if (key[0] in may and self.can_record(agent, p)
+                        and (not type or p.get("type", "note") == type)
+                        and (not want_tags or want_tags <= set(p.get("tags") or []))):
+                    allowed.add(key)
+            hits = self._words.search(query, allowed)
+            results = []
+            for key, score in hits[:limit]:
+                r = self._summary(key[0], self._words.docs[key]["meta"])
                 r["score"] = score
+                if excerpt:
+                    row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?"
+                                          " AND name_idx=?", key).fetchone()
+                    m = words.excerpt(self.cipher.decrypt(*row).get("content") or "",
+                                      query, excerpt)
+                    if m:
+                        r["match"] = m
                 results.append(r)
-        results.sort(key=lambda m: m["score"], reverse=True)
-        return results[:limit]
+        return results
+
+    def _sync_words(self) -> None:
+        """Bring the RAM index up to date. The caller holds the lock."""
+        def load(key):
+            row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?"
+                                  " AND name_idx=?", key).fetchone()
+            return self.cipher.decrypt(*row)
+        self._words.sync([((ns, idx), bytes(nonce)) for ns, idx, nonce in self.db.execute(
+            "SELECT namespace, name_idx, nonce FROM memories").fetchall()], load)
+
+    def warm_up(self) -> None:
+        """Build the word index before the first question needs it."""
+        with self._lock:
+            self._sync_words()
 
     # ---------- history ----------
     def history(self, namespace: str, name: str, *, agent: str | None = None) -> list[dict]:

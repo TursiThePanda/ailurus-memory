@@ -24,6 +24,7 @@ import contextlib
 import json
 import os
 import sys
+import threading
 
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, PlainTextResponse
@@ -153,6 +154,7 @@ def main() -> None:
     import uvicorn
 
     from ai_memory.features import export
+    from ai_memory.features import semantic
     from ai_memory.features import updates
     from ai_memory.server import server
     from ai_memory.server import tls
@@ -164,6 +166,8 @@ def main() -> None:
     store = SecureStore(db, get_passphrase())
     server.STORE = store
     server.MODE_HTTP = True
+    semantic.Worker(store).start()  # nothing without the embedding model
+    threading.Thread(target=store.warm_up, daemon=True, name="ai-memory-words").start()
     server._install_dynamic_instructions()
     server.clean_attachment_copies()
     # The export schedule has exactly one owner, or two processes race to write the

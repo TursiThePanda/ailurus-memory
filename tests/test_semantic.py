@@ -199,6 +199,82 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("...and nothing is stale afterwards",
           semantic.stale_count(s3.vectors()) == 0)
 
+# --- every way a record changes renews its vectors (issue 6) ----------------------
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    import time
+    st = server.STORE = SecureStore(os.path.join(tmp, "memory.db"), PW)
+    stale = lambda: (lambda x: x["stale"] + x["missing"])(semantic.index_status(st))  # noqa: E731
+    server.memory_write(content="The kettle boils at noon.", description="kettle",
+                        namespace="shared", name="kettle")
+    server.memory_edit("shared", "kettle", "kettle boils", "submarine dives")
+    check("memory_edit renews the vector", stale() == 0)
+    server.memory_revert("shared", "kettle", 0)
+    check("memory_revert renews the vector", stale() == 0)
+    server.memory_move("shared", "kettle", "claude", "teapot")
+    check("memory_move gives the record a vector", stale() == 0)
+
+    # --- the background worker sees changes nobody told it about ---
+    st.write(content="Left behind by an older version.", description="old",
+             agent="claude", namespace="shared", name="left-behind")
+    check("(a record without a vector)", stale() == 1)
+    semantic.Worker.SETTLE_SECONDS = 0.05
+    check("the worker starts", semantic.Worker(st).start())
+
+    def settles() -> bool:
+        for _ in range(200):
+            if stale() == 0:
+                return True
+            time.sleep(0.05)
+        return False
+    check("...and catches up on what was left behind", settles())
+    st.update(namespace="shared", name="left-behind", agent="user", _trusted=True,
+              content="Saved in the admin web.")
+    check("a change made outside the tools is picked up", settles())
+    server.memory_write(content="## Top\nBread.\n\n## Deep\nThe volcano erupted on Tuesday.",
+                        description="bakery", namespace="shared", name="bakery")
+    check("a write leaves the pieces to the worker, which does them",
+          settles() and st.vector("shared", "bakery")["parts"]["h"])
+    st.close()
+
+# --- what stands far down in a long record (issue 4) -------------------------------
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    st = server.STORE = SecureStore(os.path.join(tmp, "memory.db"), PW)
+    filler = "The invoices of the office are sorted by month and kept in the cabinet. " * 60
+    st.write(content=f"## Papers\n{filler}\n\n## Garden\nThe tomatoes need water every "
+             "evening in July.", description="Office papers", agent="claude",
+             namespace="shared", name="office")
+    st.write(content="Invoices go to the accountant.", description="Accountant",
+             agent="claude", namespace="shared", name="accountant")
+    semantic.reindex(st)
+    hits = semantic.search(st, "watering vegetables in summer", excerpt=120)
+    check("the end of a long record is found by meaning",
+          hits and hits[0]["name"] == "office")
+    check("...with the section and the text",
+          hits and hits[0].get("match", {}).get("section") == "Garden"
+          and "tomatoes" in hits[0]["match"]["text"])
+    check("a hit carries the description", hits and hits[0]["description"] == "Office papers")
+
+    made = []
+    real = embed.embed
+    embed.embed = lambda texts: made.extend(texts) or real(texts)
+    st.update(namespace="shared", name="office", agent="user", _trusted=True,
+              content=st.read("shared", "office")["content"].replace("July", "August"))
+    semantic.reindex(st)
+    embed.embed = real
+    check("only the changed piece is computed again", len(made) == 1 and "August" in made[0])
+
+    first = semantic.search(st, "invoices", readable=lambda ns: True, limit=1)
+    st.write(content="Invoices, invoices.", description="Invoices", agent="claude",
+             namespace="private", name="invoices")
+    semantic.reindex(st)
+    check("a namespace the agent cannot read does not use up the limit",
+          semantic.search(st, "invoices", limit=1, readable=lambda ns: ns != "private") == first)
+    text = "x" * 5000 + "\n\n" + "word " * 1000
+    cut = semantic.pieces({"name": "n", "content": text})
+    check("text without a place to cut is still cut", all(len(x) < 1000 for _, x in cut))
+    check("...and nothing is lost", sum(x.count("x") for _, x in cut) >= 5000)
+    st.close()
+
 
 print("\n" + ("SEMANTIC OK " if ok else "SEMANTIC FAILED"))
 sys.exit(0 if ok else 1)
