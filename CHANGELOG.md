@@ -6,6 +6,8 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+## [1.12.0] — 2026-12-30
+
 ### Added
 - The admin web speaks German, French, Polish, Spanish and Italian besides English and Czech.
   Choose the language in the header. The new translations were made with AI and no native
@@ -46,7 +48,7 @@ private repository; their entries are summaries of its history.
 - **16 MCP tools instead of 23.** `memory_verify`, `memory_semantic_search`, `memory_similar`,
   `memory_overlaps`, `memory_attach`, `memory_attachment_get` and `memory_detach` became options
   of other tools (table in the user guide). They still answer when called by name and will be
-  removed in the version after this one.
+  removed in 1.13.
 - `memory_list` returns only names, per namespace, when more than 100 records fit. With
   `details=true` it returns the descriptions, 100 records at a time.
 - `memory_search` joins both searches when the meaning model is installed. `found_by` in a hit
