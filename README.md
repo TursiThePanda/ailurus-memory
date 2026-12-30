@@ -1,6 +1,4 @@
-# Ailurus Memory
-
-<img src="ai_memory/assets/ailurus.svg" alt="" width="96" align="right">
+# <img src="ai_memory/assets/ailurus.svg" alt="" width="56" align="center"> Ailurus Memory
 
 A shared, encrypted memory for your AI agents. Claude Code, LM Studio, Gemini CLI and anything else that speaks MCP read and write the same notes, each agent with its own key and its own permissions, and you can see and edit all of it in an admin web. It runs on your own machine or server, as one process with one encrypted file.
 
