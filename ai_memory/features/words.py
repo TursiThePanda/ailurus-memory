@@ -5,8 +5,10 @@ substrings. "záloha paměti" became z, loha, pam and ti, and the longest record
 nearly every question, because it held the most copies of "the".
 
 * Text is folded: lower case, accents removed, so "zaloha" finds "záloha".
-* Records are ranked with BM25: a rare word weighs more, a long record gets no advantage,
-  and the name and the description weigh more than the body.
+* Records are ranked with BM25: a rare word weighs more, and the name and the description
+  weigh more than the body.
+* A record is worth as much as its best section. Scored as a whole, a very long record lost
+  to short ones even when it was the only one with the answer (1.12.0).
 * `192.168.1.5`, `sensor.living_room` or a path is matched as a whole, not in pieces.
 * When no word matches, the text is looked for inside words.
 
@@ -22,14 +24,19 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 
 from ai_memory.features import sections
 
 WORD = re.compile(r"[^\W_]+")
 FIELD_WEIGHT = {"name": 8, "description": 4, "tags": 4}
-K1, B = 1.2, 0.9      # measured on 44 questions over 66 records of very uneven length
+# Measured on 44 questions in English and Czech and 16 in seven languages, over 66 records
+# of ordinary length and over 615 with three very long ones (58 to 154 thousand characters).
+K1, B = 1.2, 0.6
+PART_WORDS = 400      # a longer section is scored in pieces of this many words
+ELSEWHERE = 0.4       # what a word is worth that stands in another part than the best one
+MIN_RARE = 4          # shorter words look alike in too many languages
 PREFIX, STEM = 0.6, 0.3    # what a longer word, or another ending of the word, is worth
 MIN_PREFIX, MIN_STEM = 3, 5
 
@@ -75,12 +82,16 @@ def _phrase(words: tuple[str, ...]) -> re.Pattern:
                       + r"(?![^\W_])")
 
 
+def _idf(found: int, total: int) -> float:
+    return math.log(1 + (total - found + 0.5) / (found + 0.5))
+
+
 class Index:
     """Not thread-safe by itself: the store calls it under its own lock."""
 
     def __init__(self) -> None:
-        self.docs: dict = {}      # key -> {"nonce", "meta", "tf", "len", "text"}
-        self.post: dict = {}      # word -> {key: weighted count}
+        self.docs: dict = {}      # key -> what _add() keeps of a record
+        self.post: dict = {}      # word -> the records it stands in
         self._vocab: list | None = None
 
     def sync(self, rows, load) -> None:
@@ -98,30 +109,42 @@ class Index:
             self._drop(key)
 
     def _add(self, key, nonce, payload: dict) -> None:
-        body = fold(payload.get("content") or "")
-        tf = Counter(WORD.findall(body))
-        size = sum(tf.values())
+        content = unicodedata.normalize("NFC", payload.get("content") or "")
+        body = fold(content)
+        starts = []      # where each of them begins in the text
+        parts = []       # one Counter of words for each section, or piece of a long one
+        for _, start, end in sections.spans(content) or [("", 0, len(content))]:
+            found = list(WORD.finditer(body, start, end))
+            for i in range(0, len(found), PART_WORDS):
+                piece = found[i:i + PART_WORDS]
+                parts.append(Counter(m[0] for m in piece))
+                starts.append(piece[0].start())
         head = {"name": fold(payload["name"]),
                 "description": fold(payload.get("description") or ""),
                 "tags": fold(" ".join(payload.get("tags") or []))}
+        head_tf: Counter = Counter()
         for field, text in head.items():
             for w in WORD.findall(text):
-                tf[w] += FIELD_WEIGHT[field]
-                size += 1
-        self.docs[key] = {"nonce": nonce, "tf": tf, "len": size,
+                head_tf[w] += FIELD_WEIGHT[field]
+        size = sum(len(WORD.findall(t)) for t in head.values())
+        parts = parts or [Counter()]
+        words = set(head_tf).union(*parts)
+        self.docs[key] = {"nonce": nonce, "words": words, "head_tf": head_tf, "parts": parts,
+                          "starts": starts,
+                          "lens": [size + sum(p.values()) for p in parts],
                           "head": "\n".join(head.values()), "body": body,
                           "meta": {k: v for k, v in payload.items() if k != "content"}}
-        for w, n in tf.items():
+        for w in words:
             if w not in self.post:
-                self.post[w] = {}
+                self.post[w] = set()
                 self._vocab = None
-            self.post[w][key] = n
+            self.post[w].add(key)
 
     def _drop(self, key) -> None:
         doc = self.docs.pop(key, None)
-        for w in (doc["tf"] if doc else ()):
+        for w in (doc["words"] if doc else ()):
             held = self.post[w]
-            del held[key]
+            held.discard(key)
             if not held:
                 del self.post[w]
                 self._vocab = None
@@ -135,18 +158,22 @@ class Index:
             i += 1
 
     def _counts(self, term: tuple[str, ...], allowed: set) -> dict:
-        """{key: weighted count} of the visible records a term is found in."""
+        """{key: {part: weighted count}} of the visible records a term is found in. The name,
+        the description and the tags belong to every part."""
         found: dict = {}
         if len(term) > 1:
             keys = set(allowed)
             for w in term:
-                keys &= self.post.get(w, {}).keys()
+                keys &= self.post.get(w, set())
             rx = _phrase(term)
             for k in keys:
-                n = (len(rx.findall(self.docs[k]["body"]))
-                     + FIELD_WEIGHT["description"] * len(rx.findall(self.docs[k]["head"])))
-                if n:
-                    found[k] = n
+                doc = self.docs[k]
+                head = FIELD_WEIGHT["description"] * len(rx.findall(doc["head"]))
+                # by where it begins: it may run over the edge of a piece
+                hits = Counter(bisect_right(doc["starts"], m.start()) - 1
+                               for m in rx.finditer(doc["body"]))
+                if head or hits:
+                    found[k] = {None: head, **hits}
             return found
         word = term[0]
         tiers = [((word,), 1.0)]
@@ -160,9 +187,13 @@ class Index:
                 if w in done:
                     continue
                 done.add(w)
-                for k, n in self.post.get(w, {}).items():
+                for k in self.post.get(w, ()):
                     if k in allowed:
-                        found[k] = found.get(k, 0) + n * worth
+                        doc, hits = self.docs[k], found.setdefault(k, {None: 0})
+                        hits[None] += doc["head_tf"].get(w, 0) * worth
+                        for i, part in enumerate(doc["parts"]):
+                            if w in part:
+                                hits[i] = hits.get(i, 0) + part[w] * worth
         return found
 
     def known(self, query: str, allowed: set) -> float:
@@ -182,24 +213,50 @@ class Index:
                 have += size
         return have / all_ if all_ else 0.0
 
+    def rare(self, query: str, allowed: set) -> tuple[float, set]:
+        """How rare (0 to 1) the rarest word of the query is that stands in the visible
+        records as it is, and the records it stands in. A name such as `Redis` says more
+        about which record is meant than everything else in the question."""
+        best: tuple[float, set] = (0.0, set())
+        for term in terms_of(query):
+            if len(term) == 1 and len(term[0]) >= MIN_RARE:
+                held = self.post.get(term[0], set()) & allowed
+                if held:
+                    worth = _idf(len(held), len(allowed)) / _idf(0, len(allowed))
+                    if worth > best[0]:
+                        best = worth, held
+        return best
+
     def search(self, query: str, allowed: set) -> list[tuple[object, float]]:
         """(key, score) of the matching records among `allowed`, best first."""
         terms = terms_of(query)
         if not terms or not allowed:
             return []
         total = len(allowed)
-        average = sum(self.docs[k]["len"] for k in allowed) / total or 1
-        score: dict = {}
+        lens = [n for k in allowed for n in self.docs[k]["lens"]]
+        average = sum(lens) / len(lens) or 1
+        score: dict = {}      # key -> for each term {part: points}
         for term in terms:
             found = self._counts(term, allowed)
-            idf = math.log(1 + (total - len(found) + 0.5) / (len(found) + 0.5))
-            for k, n in found.items():
-                norm = K1 * (1 - B + B * self.docs[k]["len"] / average)
-                score[k] = score.get(k, 0) + idf * n * (K1 + 1) / (n + norm)
+            idf = _idf(len(found), total)
+            for k, hits in found.items():
+                doc, head = self.docs[k], hits.pop(None)
+                points = {}
+                for i in (range(len(doc["parts"])) if head else hits):
+                    n = head + hits.get(i, 0)
+                    norm = K1 * (1 - B + B * doc["lens"][i] / average)
+                    points[i] = idf * n * (K1 + 1) / (n + norm)
+                score.setdefault(k, []).append(points)
         if not score:
             return self._inside(query, allowed)
-        ranked = [(k, round(s, 2) or 0.01) for k, s in score.items()]
-        ranked.sort(key=lambda x: (-x[1], self.docs[x[0]]["len"]))
+        ranked = []
+        for k, terms_found in score.items():
+            # what the best part is worth, and a little for words that stand elsewhere
+            anywhere = sum(max(p.values()) for p in terms_found)
+            best = max(sum(p.get(i, 0) for p in terms_found)
+                       for i in range(len(self.docs[k]["parts"])))
+            ranked.append((k, round(best + ELSEWHERE * (anywhere - best), 2) or 0.01))
+        ranked.sort(key=lambda x: (-x[1], sum(self.docs[x[0]]["lens"])))
         return ranked
 
     def _inside(self, query: str, allowed: set) -> list[tuple[object, float]]:

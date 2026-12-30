@@ -51,6 +51,28 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("a long record does not win on common words",
           names("why did we not take redis for the store")[:1] == ["redis"])
     check("part of a word is found when nothing else is", names("outer") == ["router"])
+
+    # --- a very long record: scored by its best section (1.12.1) ---
+    chapters = "\n\n".join(f"## Part {i}\n" + f"Notes on topic{i} and the server. " * 60
+                           for i in range(40))
+    put("project", chapters + "\n\n## Queue\nWe decided against Kafka for the queue: "
+        "too much to run.\n\n## Rest\n" + "The server again. " * 900, "The whole project")
+    for i in range(12):
+        put(f"short-{i}", f"We decided about the server for job{i} against the plan.", "Note")
+    check("the only record with the answer comes first, however long it is",
+          names("we decided against Kafka for the server")[:1] == ["project"])
+    check("...and the excerpt shows the section",
+          s.search("decided against Kafka", excerpt=120)[0]["match"]["section"] == "Queue")
+    put("edge", "word " * (words.PART_WORDS - 2) + "10.20.30.40 and more", "Edge")
+    check("an address across the edge of two pieces", names("10.20.30.40") == ["edge"])
+    check("an exact string in a late section", names("topic39") == ["project"])
+    put("spread", "## A\nThe okapi eats.\n\n## B\nThe teapot is blue.", "Two things")
+    put("together", "## A\nNothing.\n\n## B\nThe okapi has a teapot.", "One thing")
+    check("words in one section beat the same words far apart",
+          names("okapi teapot") == ["together", "spread"])
+    put("no-text", "", "Only a description about a zeppelin")
+    check("a record without a text is found by its description",
+          names("zeppelin") == ["no-text"])
     check("nothing for a word nobody wrote", names("xylophone") == [])
     check("nothing for an empty query", names("") == [] and names(" ... ") == [])
 
@@ -116,11 +138,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           == ["mine"])
 
     # --- how much of a question the records know ---
-    known = lambda q: s.known_words(q, agent="claude", readable=may)  # noqa: E731
+    known = lambda q: s.known_words(q, agent="claude", readable=may)[0]  # noqa: E731
     check("a question in the words of the records is known", known("merger lists") == 1.0)
     check("one in another language is not", known("fusione elenchi") == 0.0)
     check("half of it is half", known("merger xxxxxx") == 0.5)
     check("words of hidden records do not count", known("Initech") == 0.0)
+    rare = lambda q: s.known_words(q, agent="claude", readable=may)[1:]  # noqa: E731
+    check("a rare word names its record, whatever language the rest is in",
+          rare("perché non narwhal")[1] == {("shared", "elsewhere")}
+          and rare("perché non narwhal")[0] > 0.5)
+    check("a hidden record is not named by its rare word", rare("Initech") == (0.0, set()))
 
     with open(path, "rb") as fh:
         raw = fh.read()

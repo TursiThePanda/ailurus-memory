@@ -882,11 +882,15 @@ class SecureStore:
 
     def known_words(self, query: str, namespaces: list[str] | None = None, *,
                     type: str | None = None, tags: list[str] | None = None,
-                    agent: str | None = None, readable=None) -> float:
-        """What part of the query stands in the records that fit (words.Index.known)."""
+                    agent: str | None = None, readable=None) -> tuple[float, float, set]:
+        """What part of the query stands in the records that fit (words.Index.known), how
+        rare its rarest word is and which records hold that (words.Index.rare)."""
         allowed = self._matching(namespaces, type, tags, agent, readable)
         with self._lock:
-            return self._words.known(query, allowed)
+            allowed &= self._words.docs.keys()
+            worth, held = self._words.rare(query, allowed)
+            return (self._words.known(query, allowed), worth,
+                    {(k[0], self._words.docs[k]["meta"]["name"]) for k in held})
 
     def excerpt(self, namespace: str, name: str, query: str, chars: int) -> dict | None:
         """Where a record's text has the words of the query (words.excerpt)."""

@@ -30,6 +30,7 @@ PIECE_CHARS = 900      # about what the model reads at once (embed.MAX_TOKENS)
 # Without it long records push out the right ones (44 questions: 30 instead of 40 found).
 MANY_PIECES = 0.04
 JOIN_K, JOIN_DEPTH, JOIN_THRESHOLD = 10, 30, 0.25
+JOIN_WORDS = 1.5      # a word that is there is better evidence than a text that is alike
 BATCH = 8              # small: this may share a NAS with other containers
 
 
@@ -369,13 +370,17 @@ def joined(store, query: str, *, limit: int = 10, namespaces: list[str] | None =
     by_words = store.search(query, limit=depth, **kw)
     ranked = _ranked(store, query, depth, JOIN_THRESHOLD, agent, readable, known.keys())
     # A question in another language than the records matches only words that happen to look
-    # the same, so the word search gets as much say as there are words it knows.
-    trust = store.known_words(query, **kw)
+    # the same, so the word search gets as much say as there are words it knows. A record
+    # that holds a rare word of the question gets more, whatever language the rest is in.
+    trust, rare, holders = store.known_words(query, **kw)
     points: dict = {}
-    for hits, say in ((by_words, trust), ([h for h, _ in ranked], 1.0)):
-        for place, h in enumerate(hits, 1):
-            key = (h["namespace"], h["name"])
-            points[key] = points.get(key, 0) + say / (JOIN_K + place)
+    for place, h in enumerate(by_words, 1):
+        key = (h["namespace"], h["name"])
+        say = max(trust, rare if key in holders else 0) * (h["score"] / by_words[0]["score"]) ** 0.5
+        points[key] = JOIN_WORDS * say / (JOIN_K + place)
+    for place, (h, _) in enumerate(ranked, 1):
+        key = (h["namespace"], h["name"])
+        points[key] = points.get(key, 0) + 1 / (JOIN_K + place)
     worded = {(h["namespace"], h["name"]) for h in by_words}
     meant = {(h["namespace"], h["name"]): place for h, place in ranked}
     out = []

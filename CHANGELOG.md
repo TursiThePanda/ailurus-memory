@@ -6,6 +6,15 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Fixed
+- **Search finds the answer in very long records again.** 1.12.0 scored a record as a whole, so
+  one of 100,000 characters lost to short ones even when it was the only one with the answer. A
+  record now counts as its best section. Measured on 44 questions over 615 records, three of
+  them very long: the right one is among the first ten for 34 instead of 15.
+- A rare word of the question that stands in a record, such as the name of a product, counts for
+  more in `memory_search`, also when the rest of the question is in another language than the
+  records.
+
 ## [1.12.0] — 2026-12-30
 
 ### Added
