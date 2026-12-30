@@ -122,6 +122,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("?tag=homelab combined with q=router intersects",
           row_names(html_q) == {"router"})
 
+    # Tag tree counts respect active namespace/query filters and double slashes
+    html_work = c.get("/memories", params={"ns": "work"}).text
+    check("tag tree filters counts by active namespace (work -> no homelab branch)",
+          "<span>work</span>" in html_work and "<span>homelab</span>" not in html_work)
+    s.write(content="Double slash tag.", description="ds", agent="user",
+            namespace="shared", name="dslash", tags=["a//b"], _trusted=True)
+    html_ab = c.get("/memories", params={"tag": "a/b"}).text
+    check("tag a//b is counted and matched under a/b",
+          row_names(html_ab) == {"dslash"}
+          and "tag=a%2Fb'><span>b</span><span class=treecnt>1</span>" in html_ab)
+    s.delete("shared", "dslash", agent="user", _trusted=True)
+
+    # Restore dialog reads JSON error field from server
+    check("MEMORY_EDITOR_JS surfaces server error field on restore/preview failures",
+          "d && d.error" in webapp.MEMORY_EDITOR_JS)
+
     # ---------- 2. Record detail: editor, autocomplete, backlinks, history, XSS ----------
     print("Memory editor, backlinks & history UI:")
     page = c.get("/memory", params={"ns": "shared", "name": "docker"}).text

@@ -62,6 +62,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     # ns/name form, syntax examples in prose, and anything quoted as code
     s.write(content="See [[shared/good]]. Keep a one-line [[link]] to [[links]].\n"
                     "Aliases: [[good|Good Alias]], [[shared/good|Full Alias]], [[ghost|Missing]].\n"
+                    "Case-insensitive: [[Good]].\n"
                     "Write it as `[[ghost-in-code]]`, or:\n```\n[[ghost-in-fence]]\n```\n"
                     "But [[shared/ghost]] and [[goood]] are real mistakes.",
             description="links in every form", agent="claude",
@@ -69,9 +70,25 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     found = [f for f in lint.check_links(s.dump()) if f["name"] == "forms"]
     targets = {f["target"] for f in found}
     check("ns/name link to an existing record resolves", "shared/good" not in targets)
+    check("case-insensitive link resolves consistently with Resolver", "Good" not in targets)
     check("aliased links to existing records resolve",
           "good|Good Alias" not in targets and "shared/good|Full Alias" not in targets)
     check("aliased broken link reports the bare target", "ghost" in targets)
+
+    # Ambiguous bare link across foreign namespaces is reported separately
+    from ai_memory.features import upkeep
+    s.write(content="One.", description="d", agent="claude", namespace="ns1", name="dup", tags=["network"])
+    s.write(content="Two.", description="d", agent="claude", namespace="ns2", name="dup", tags=["network"])
+    s.write(content="Points at [[dup]].", description="d", agent="claude", namespace="ns3", name="caller", tags=["network"])
+    ambig_findings = [f for f in lint.check_links(s.dump()) if f["name"] == "caller"]
+    check("ambiguous bare link is reported as ambiguous-link",
+          len(ambig_findings) == 1
+          and ambig_findings[0]["check"] == "ambiguous-link"
+          and ambig_findings[0]["candidates"] == ["ns1/dup", "ns2/dup"]
+          and upkeep.fix_for(ambig_findings[0]) == "ask_user")
+    s.delete("ns1", "dup", agent="claude")
+    s.delete("ns2", "dup", agent="claude")
+    s.delete("ns3", "caller", agent="claude")
     check("placeholder words are not links", not ({"link", "links"} & targets))
     check("links inside code are ignored",
           not ({"ghost-in-code", "ghost-in-fence"} & targets))

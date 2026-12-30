@@ -4,6 +4,14 @@ All notable changes to Ailurus Memory (`ai-memory`). Versions follow
 [semantic versioning](https://semver.org/). Releases before 1.2.0 were published from a
 private repository; their entries are summaries of its history.
 
+## [Unreleased]
+
+### Added
+- Shared `[[wiki-link]]` parser and `Resolver` (`ai_memory/features/links.py`) supporting aliases (`[[target|label]]`), ignoring code blocks and prose placeholders, and reporting ambiguous bare links separately in `lint.py`.
+- On-read, ACL-filtered wiki-link graph and backlink API: `SecureStore.outgoing_links()`, `SecureStore.backlinks()`, `SecureStore.graph()`, and MCP tools `get_backlinks` and `get_graph_neighborhood` (now 23 MCP tools). Nothing extra is stored in clear text on disk.
+- Admin web JSON endpoints (`GET /api/graph`, `GET /api/memory/versions`, `GET /api/memory/version`, `POST /api/memory/restore`), restricted to the authenticated owner session (with CSRF protection on POST).
+- Admin web editor enhancements (zero CDN, zero Node.js build): Markdown toolbar with Edit/Split/Preview modes and clickable `[[wiki-links]]`, `[[` autocomplete, hierarchical tag folder tree with prefix filtering on `/memories`, backlinks card, version preview/restore dialog, and interactive local Canvas knowledge graph at `/graph` and inside `/memory` (packaged in both `ai-memory.spec` and `ailurus-memory-mac.spec`).
+
 ## [1.10.0] — 2026-12-24
 
 ### Added

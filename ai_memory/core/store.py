@@ -91,7 +91,6 @@ class SecureStore:
             if new:
                 self._bootstrap(passphrase)
             self.cipher = self._unlock(passphrase)
-            self._backfill_links_if_needed()
         except BaseException:
             self.db.close()
             raise
@@ -166,17 +165,6 @@ class SecureStore:
                   "namespace TEXT, name_idx TEXT, n INTEGER NOT NULL DEFAULT 0,"
                   " last_ts TEXT, last_agent TEXT,"
                   " PRIMARY KEY (namespace, name_idx))")
-        # Directed wiki-link edges between records, keyed solely by (namespace, name_idx)
-        # blind indexes so record names and content never leak in plaintext on disk.
-        c.execute("CREATE TABLE IF NOT EXISTS memory_links ("
-                  "source_namespace TEXT NOT NULL, source_name_idx TEXT NOT NULL,"
-                  " target_namespace TEXT NOT NULL, target_name_idx TEXT NOT NULL,"
-                  " relation_type TEXT NOT NULL DEFAULT 'wiki_link',"
-                  " created_at TEXT NOT NULL,"
-                  " PRIMARY KEY (source_namespace, source_name_idx,"
-                  " target_namespace, target_name_idx, relation_type))")
-        c.execute("CREATE INDEX IF NOT EXISTS memory_links_target"
-                  " ON memory_links (target_namespace, target_name_idx)")
         # When counting began. Without it, every record that predates this feature looks
         # unread forever and check_unread would fire on the whole store the day it ships
         # — the noisy-check mistake check_lonely_tags already taught us once.
@@ -428,9 +416,6 @@ class SecureStore:
                 " ON CONFLICT(namespace, name_idx) DO UPDATE SET nonce=excluded.nonce, ct=excluded.ct",
                 (namespace, self._idx(namespace, name), nonce, ct))
             self._log(_action, agent, namespace, name, payload, note)
-            self._sync_links_for(namespace, name, content,
-                                 viewer=None if _trusted else _viewer,
-                                 is_new=(existing is None))
             self.db.commit()
             return self._summary(namespace, payload)
 
@@ -473,10 +458,6 @@ class SecureStore:
             self.db.execute("UPDATE memories SET nonce=?, ct=? WHERE namespace=? AND name_idx=?",
                             (nonce, ct, _safe(namespace), self._idx(namespace, name)))
             self._log("update", agent, namespace, name, p, note)
-            if content is not None:
-                self._sync_links_for(namespace, name, p["content"],
-                                     viewer=None if _trusted else _viewer,
-                                     is_new=False)
             self.db.commit()
             return self._summary(_safe(namespace), p)
 
@@ -684,11 +665,6 @@ class SecureStore:
             # A MOVE must therefore call move_attachments() BEFORE deleting the source.
             self.db.execute("DELETE FROM attachments WHERE namespace=? AND name_idx=?",
                             (_safe(namespace), idx))
-            self.db.execute(
-                "DELETE FROM memory_links"
-                " WHERE (source_namespace=? AND source_name_idx=?)"
-                "    OR (target_namespace=? AND target_name_idx=?)",
-                (_safe(namespace), idx, _safe(namespace), idx))
             self._log("delete", agent, namespace, name, None,
                       **({"moved": True} if _moved else {}))
             self.db.commit()
@@ -815,7 +791,7 @@ class SecureStore:
                 for ns, p in payloads if self.can_record(agent, p)]
 
     def search(self, query: str, *, namespaces: list[str] | None = None,
-               limit: int = 10, type: str | None = None,
+               limit: int | None = 10, type: str | None = None,
                tags: list[str] | None = None, agent: str | None = None) -> list[dict]:
         terms = [t for t in SLUG_RE.split(query.lower()) if t]
         if not terms:
@@ -1039,20 +1015,8 @@ class SecureStore:
                             f"UPDATE {table} SET namespace=?, name_idx=?"
                             " WHERE namespace=? AND name_idx=?",
                             (new, new_idx, old, idx))
-                    self.db.execute(
-                        "UPDATE memory_links SET source_namespace=?, source_name_idx=?"
-                        " WHERE source_namespace=? AND source_name_idx=?",
-                        (new, new_idx, old, idx))
-                    self.db.execute(
-                        "UPDATE memory_links SET target_namespace=?, target_name_idx=?"
-                        " WHERE target_namespace=? AND target_name_idx=?",
-                        (new, new_idx, old, idx))
                 for table in ("vectors", "reads"):  # derived data of nothing
                     self.db.execute(f"DELETE FROM {table} WHERE namespace=?", (old,))
-                self.db.execute(
-                    "DELETE FROM memory_links"
-                    " WHERE source_namespace=? OR target_namespace=?",
-                    (old, old))
 
                 moved = fixed = 0
                 for ns, idx, nonce, ct in self.db.execute(
@@ -1122,10 +1086,6 @@ class SecureStore:
                                         (ns,)).fetchone()[0]
                 for table in ("memories", "vectors", "attachments"):
                     self.db.execute(f"DELETE FROM {table} WHERE namespace=?", (ns,))
-                self.db.execute(
-                    "DELETE FROM memory_links"
-                    " WHERE source_namespace=? OR target_namespace=?",
-                    (ns, ns))
                 for name in names:
                     self._log("delete", agent, ns, name, None)
                 if not known["records"] and not known["history"]:
@@ -1191,11 +1151,6 @@ class SecureStore:
             for table in ("vectors", "attachments", "reads"):
                 self.db.execute(f"DELETE FROM {table} WHERE namespace=? AND name_idx=?",
                                 (ns, idx))
-            self.db.execute(
-                "DELETE FROM memory_links"
-                " WHERE (source_namespace=? AND source_name_idx=?)"
-                "    OR (target_namespace=? AND target_name_idx=?)",
-                (ns, idx, ns, idx))
             self.db.execute("DELETE FROM history WHERE namespace=? AND name_idx=? AND id>?",
                             (ns, idx, floor))
             share = (p or {}).get("share")  # the row still names the record
@@ -1396,10 +1351,6 @@ class SecureStore:
             self.db.commit()
 
     # ---------- wiki links ----------
-    def _backfill_links_if_needed(self) -> None:
-        if self._meta("links_backfilled") is None:
-            self.rebuild_links()
-
     def _visible_records_unlocked(self, viewer: str | None) -> list[tuple[str, str, dict]]:
         """All live ``(namespace, name_idx, payload)`` rows visible to ``viewer``."""
         rows = self.db.execute(
@@ -1415,156 +1366,36 @@ class SecureStore:
                 out.append((ns, idx, p))
         return out
 
-    def rebuild_links(self) -> int:
-        """Recompute the entire ``memory_links`` table from live encrypted records."""
-        now = _now()
-        with self._lock:
-            rows = self.db.execute(
-                "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall()
-            records: list[tuple[str, str, dict]] = [
-                (ns, idx, self.cipher.decrypt(nonce, ct)) for ns, idx, nonce, ct in rows
-            ]
-            idx_by_pair = {(ns, p["name"]): idx for ns, idx, p in records}
-            all_pairs = list(idx_by_pair)
-            self.db.execute("DELETE FROM memory_links")
-            count = 0
-            for ns, idx, p in records:
-                targets = links.extract_targets(p.get("content") or "")
-                if not targets:
-                    continue
-                for t_ns, t_name in links.resolve_targets(targets, ns, all_pairs):
-                    if (t_ns, t_name) == (ns, p["name"]):
-                        continue
-                    cur = self.db.execute(
-                        "INSERT OR IGNORE INTO memory_links"
-                        " (source_namespace, source_name_idx, target_namespace,"
-                        "  target_name_idx, relation_type, created_at)"
-                        " VALUES (?,?,?,?,'wiki_link',?)",
-                        (ns, idx, t_ns, idx_by_pair[(t_ns, t_name)], now))
-                    count += cur.rowcount
-            self.db.execute(
-                "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
-                ("links_backfilled", now.encode()))
-            self.db.commit()
-            return count
+    @staticmethod
+    def _edges(records: list[tuple[str, str, dict]]) -> list[tuple[tuple, tuple]]:
+        """``(source, target)`` pairs of ``(namespace, name)``, from the record texts.
 
-    def _sync_links_for(self, src_ns: str, src_name: str, content: str, *,
-                        viewer: str | None = None, is_new: bool = False) -> None:
-        """Update outgoing links for ``src_ns/src_name`` (caller holds ``self._lock``).
-
-        When ``is_new`` is True, also checks other visible records for links that
-        already pointed at this newly created record without disturbing their
-        existing outgoing edges.
+        Computed on read from records the viewer may see. Nothing is stored, so it
+        cannot go stale, and hidden records cannot influence how a link resolves.
         """
-        src_ns = _safe(src_ns)
-        src_name = _safe(src_name)
-        src_idx = self._idx(src_ns, src_name)
-        self.db.execute(
-            "DELETE FROM memory_links WHERE source_namespace=? AND source_name_idx=?",
-            (src_ns, src_idx))
-        targets = links.extract_targets(content)
-        if not targets and not is_new:
-            return
-        now = _now()
-        records = self._visible_records_unlocked(viewer)
-        idx_by_pair = {(ns, p["name"]): idx for ns, idx, p in records}
-        all_pairs = list(idx_by_pair)
-        for t_ns, t_name in links.resolve_targets(targets, src_ns, all_pairs):
-            if (t_ns, t_name) == (src_ns, src_name):
-                continue
-            self.db.execute(
-                "INSERT OR IGNORE INTO memory_links"
-                " (source_namespace, source_name_idx, target_namespace,"
-                "  target_name_idx, relation_type, created_at)"
-                " VALUES (?,?,?,?,'wiki_link',?)",
-                (src_ns, src_idx, t_ns, idx_by_pair[(t_ns, t_name)], now))
-        if is_new:
-            for o_ns, o_idx, o_p in records:
-                if (o_ns, o_p["name"]) == (src_ns, src_name):
-                    continue
-                o_targets = links.extract_targets(o_p.get("content") or "")
-                if not o_targets:
-                    continue
-                if (src_ns, src_name) in links.resolve_targets(o_targets, o_ns, all_pairs):
-                    self.db.execute(
-                        "INSERT OR IGNORE INTO memory_links"
-                        " (source_namespace, source_name_idx, target_namespace,"
-                        "  target_name_idx, relation_type, created_at)"
-                        " VALUES (?,?,?,?,'wiki_link',?)",
-                        (o_ns, o_idx, src_ns, src_idx, now))
-
-    def sync_incoming_links(self, target_ns: str, target_name: str, *,
-                            viewer: str | None = None) -> int:
-        """Insert incoming links pointing at ``target_ns/target_name``."""
-        t_ns = _safe(target_ns)
-        t_name = _safe(target_name)
-        now = _now()
-        with self._lock:
-            if self._get_payload(t_ns, t_name) is None:
-                return 0
-            t_idx = self._idx(t_ns, t_name)
-            records = self._visible_records_unlocked(viewer)
-            all_pairs = [(ns, p["name"]) for ns, _idx, p in records]
-            count = 0
-            for o_ns, o_idx, o_p in records:
-                if (o_ns, o_p["name"]) == (t_ns, t_name):
-                    continue
-                o_targets = links.extract_targets(o_p.get("content") or "")
-                if not o_targets:
-                    continue
-                if (t_ns, t_name) in links.resolve_targets(o_targets, o_ns, all_pairs):
-                    cur = self.db.execute(
-                        "INSERT OR IGNORE INTO memory_links"
-                        " (source_namespace, source_name_idx, target_namespace,"
-                        "  target_name_idx, relation_type, created_at)"
-                        " VALUES (?,?,?,?,'wiki_link',?)",
-                        (o_ns, o_idx, t_ns, t_idx, now))
-                    count += cur.rowcount
-            self.db.commit()
-            return count
+        resolver = links.Resolver((ns, p["name"]) for ns, _, p in records)
+        out: dict[tuple, None] = {}
+        for ns, _, p in records:
+            src = (ns, p["name"])
+            for target in links.extract_targets(p.get("content") or ""):
+                hit = resolver.resolve(target, ns)
+                if hit is not None and hit != src:
+                    out[(src, hit)] = None
+        return list(out)
 
     def _neighbors(self, namespace: str, name: str, *, outgoing: bool,
                    agent: str | None = None) -> list[dict]:
-        ns = _safe(namespace)
-        idx = self._idx(ns, name)
+        me = (_safe(namespace), _safe(name))
         with self._lock:
-            if agent is not None and not self._can_unlocked(agent, ns, "r"):
-                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            p = self._get_payload(ns, name)
-            if p is None or not self.can_record(agent, p):
-                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            if outgoing:
-                edges = self.db.execute(
-                    "SELECT target_namespace, target_name_idx, relation_type"
-                    " FROM memory_links"
-                    " WHERE source_namespace=? AND source_name_idx=?",
-                    (ns, idx)).fetchall()
-            else:
-                edges = self.db.execute(
-                    "SELECT source_namespace, source_name_idx, relation_type"
-                    " FROM memory_links"
-                    " WHERE target_namespace=? AND target_name_idx=?",
-                    (ns, idx)).fetchall()
-            out: list[dict] = []
-            for other_ns, other_idx, rel in edges:
-                if agent is not None and not self._can_unlocked(agent, other_ns, "r"):
-                    continue
-                row = self.db.execute(
-                    "SELECT nonce, ct FROM memories WHERE namespace=? AND name_idx=?",
-                    (other_ns, other_idx)).fetchone()
-                if row is None:
-                    continue
-                op = self.cipher.decrypt(row[0], row[1])
-                if not self.can_record(agent, op):
-                    continue
-                out.append({
-                    "namespace": other_ns,
-                    "name": op["name"],
-                    "description": op.get("description", ""),
-                    "relation_type": rel,
-                })
-        out.sort(key=lambda item: (item["namespace"], item["name"], item["relation_type"]))
-        return out
+            records = self._visible_records_unlocked(agent)
+        by_pair = {(ns, p["name"]): p for ns, _, p in records}
+        if me not in by_pair:
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+        others = sorted((dst if outgoing else src) for src, dst in self._edges(records)
+                        if (src if outgoing else dst) == me)
+        return [{"namespace": ns, "name": n,
+                 "description": by_pair[(ns, n)].get("description", ""),
+                 "relation_type": "wiki_link"} for ns, n in others]
 
     def outgoing_links(self, namespace: str, name: str, *,
                        agent: str | None = None) -> list[dict]:
@@ -1607,18 +1438,10 @@ class SecureStore:
                 key_by_pair[(ns, p["name"])] = k
                 id_by_idx[k] = f"{ns}/{p['name']}"
 
-            raw_edges = self.db.execute(
-                "SELECT source_namespace, source_name_idx, target_namespace,"
-                "       target_name_idx, relation_type"
-                " FROM memory_links").fetchall()
-
         visible_edges: list[tuple[tuple[str, str], tuple[str, str], str]] = []
         adj: dict[tuple[str, str], set[tuple[str, str]]] = {}
-        for s_ns, s_idx, t_ns, t_idx, rel in raw_edges:
-            sk = (s_ns, s_idx)
-            tk = (t_ns, t_idx)
-            if sk not in rec_by_idx or tk not in rec_by_idx:
-                continue
+        for src, dst in self._edges(records):
+            sk, tk, rel = key_by_pair[src], key_by_pair[dst], "wiki_link"
             visible_edges.append((sk, tk, rel))
             adj.setdefault(sk, set()).add(tk)
             adj.setdefault(tk, set()).add(sk)
@@ -1643,12 +1466,12 @@ class SecureStore:
         else:
             active = set(rec_by_idx)
 
-        prefix = (tag or "").strip().lstrip("#")
-        if prefix:
-            sub = prefix + "/"
+        want_parts = [p for p in (tag or "").strip().lstrip("#").split("/") if p]
+        if want_parts:
+            n_parts = len(want_parts)
             active = {
                 k for k in active
-                if any(tg == prefix or tg.startswith(sub)
+                if any([p for p in tg.strip().lstrip("#").split("/") if p][:n_parts] == want_parts
                        for tg in (rec_by_idx[k].get("tags") or []))
             }
 

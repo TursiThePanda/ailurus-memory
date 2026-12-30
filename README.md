@@ -31,7 +31,7 @@ Each AI tool remembers things its own way, and none of them share:
 - Long records come back as an outline first, so an agent reads one section instead of the whole thing
 - A warning when a new record covers the same ground as an existing one
 - Files attached to a record: a photo, a diagram, a screenshot of an error
-- 21 MCP tools in all, listed in the [user guide](docs/user-guide.md#mcp-tools)
+- 23 MCP tools in all, listed in the [user guide](docs/user-guide.md#mcp-tools)
 
 **Agents and permissions**
 - One key per agent, which you can replace or revoke at any time

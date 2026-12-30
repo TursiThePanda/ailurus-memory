@@ -1,5 +1,9 @@
 """Test of PR 2 REST endpoints (/api/graph, /api/memory/versions, /api/memory/version,
 /api/memory/restore) and MCP tools (get_backlinks, get_graph_neighborhood).
+
+The /api/* endpoints are restricted to the authenticated admin web session (CSRF on POST)
+so agent Bearer keys cannot bypass the MCP IP allow-list in app.py. Agents access links
+and graph neighborhoods solely through MCP tools, which enforce both ACL layers.
 """
 
 import os as _os
@@ -16,7 +20,7 @@ os.environ["AI_MEMORY_DATA_DIR"] = tempfile.mkdtemp()
 from starlette.testclient import TestClient
 
 from ai_memory.core.store import SecureStore
-from ai_memory.server import server
+from ai_memory.server import app, netconf, server
 from ai_memory.web import webapp
 
 PW = "api-mcp-test-passphrase"
@@ -94,13 +98,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             agent="user", namespace="shared", name="behind-ns",
             tags=["homelab/other"], _trusted=True)
 
-    k_reader = s.add_agent("reader", {"shared": "r", "secretns": "none", "*": "none"})
-    k_writer = s.add_agent("writer", {"shared": "rw", "secretns": "none", "*": "none"})
+    s.add_agent("reader", {"shared": "r", "secretns": "none", "*": "none"})
     k_full = s.add_agent("full", {"shared": "rw", "secretns": "r", "*": "none"})
 
     c = TestClient(webapp.app)
 
-    # ---------- 1. Unauthenticated / invalid bearer ----------
+    # ---------- 1. Unauthenticated / bearer keys rejected on /api/* ----------
     print("Auth & HTTP codes:")
     for method, url in (
         ("GET", "/api/graph"),
@@ -110,10 +113,26 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     ):
         r = c.request(method, url)
         check(f"unauthenticated {method} {url} -> 401", r.status_code == 401)
-    r = c.get("/api/graph", headers={"Authorization": "Bearer aim_invalid"})
-    check("invalid bearer token -> 401", r.status_code == 401)
-    r = c.get("/api/graph", headers={"Authorization": "Bearer   "})
-    check("empty bearer token -> 401", r.status_code == 401)
+    check("invalid bearer token -> 401",
+          c.get("/api/graph", headers={"Authorization": "Bearer aim_invalid"}).status_code == 401)
+    check("valid agent bearer key rejected on /api/graph -> 401",
+          c.get("/api/graph", headers={"Authorization": f"Bearer {k_full}"}).status_code == 401)
+    check("valid agent bearer key rejected on /api/memory/restore -> 401",
+          c.post("/api/memory/restore",
+                 json={"ns": "shared", "name": "hub", "version": 0},
+                 headers={"Authorization": f"Bearer {k_full}"}).status_code == 401)
+
+    # Through app.build(s) with MCP IP allow-list restricted
+    netconf.config(s)["mcp_allow"] = netconf.parse_networks("10.9.9.9")
+    gate_client = TestClient(app.build(s), base_url="http://127.0.0.1",
+                             client=("192.168.1.50", 5))
+    s1 = gate_client.get("/api/memory/version?ns=shared&name=hub&version=0",
+                         headers={"Authorization": f"Bearer {k_full}"}).status_code
+    s2 = gate_client.post("/api/memory/restore",
+                          json={"ns": "shared", "name": "hub", "version": 0},
+                          headers={"Authorization": f"Bearer {k_full}"}).status_code
+    check("app.build gate + _api_auth blocks agent key on /api/* (401/403)",
+          s1 in (401, 403) and s2 in (401, 403))
 
     # ---------- 2. Admin session login, graph, versions, restore + CSRF ----------
     print("Admin session API:")
@@ -212,7 +231,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("POST /api/memory/restore form -> 200 and restores v0",
           r_res.status_code == 200 and r_res.json()["restored"] is True
           and s.read("shared", "hub")["content"].startswith("v0 hub"))
-    # Verify restore appended a revert row to history and kept links synced
     rv2 = c.get("/api/memory/versions?ns=shared&name=hub").json()["versions"]
     check("restore appended revert version (index 2)",
           [v["version"] for v in rv2] == [0, 1, 2] and rv2[2]["action"] == "revert")
@@ -229,64 +247,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           r_hs.status_code == 200
           and s.read("shared", "hidden-share")["content"].startswith("Hidden share links"))
 
-    # ---------- 3. Bearer token ACL ----------
-    print("Bearer API ACL:")
-    hr = {"Authorization": f"Bearer {k_reader}"}
-    hw = {"Authorization": f"Bearer {k_writer}"}
-    hf = {"Authorization": f"Bearer {k_full}"}
+    # Restore v1 back so MCP checks see latest state cleanly
+    c.post("/api/memory/restore",
+           json={"ns": "shared", "name": "hub", "version": 1},
+           headers={"X-CSRF-Token": api_csrf})
 
-    g_reader = c.get("/api/graph", headers=hr).json()
-    check("reader global graph hides secretns and share-restricted nodes",
-          "secretns/hidden-ns" not in node_ids(g_reader)
-          and "shared/hidden-share" not in node_ids(g_reader)
-          and "shared/hub" in node_ids(g_reader))
-    check("reader global graph hides edges to restricted nodes",
-          not any(e["source"] in ("secretns/hidden-ns", "shared/hidden-share")
-                  or e["target"] in ("secretns/hidden-ns", "shared/hidden-share")
-                  for e in g_reader["links"]))
-
-    g_r2 = c.get("/api/graph?focus_ns=shared&focus_name=hub&depth=2", headers=hr).json()
-    check("reader BFS depth=2 reaches visible 2-hop node shared/compose",
-          "shared/compose" in node_ids(g_r2))
-    check("reader BFS depth=2 does NOT traverse through hidden-share or hidden-ns",
-          "shared/behind-hidden" not in node_ids(g_r2)
-          and "shared/behind-ns" not in node_ids(g_r2)
-          and "shared/hidden-share" not in node_ids(g_r2)
-          and "secretns/hidden-ns" not in node_ids(g_r2))
-
-    check("reader focus on denied namespace -> 403",
-          c.get("/api/graph?focus_ns=secretns&focus_name=hidden-ns", headers=hr).status_code == 403)
-    check("reader focus on share-restricted record -> 404",
-          c.get("/api/graph?focus_ns=shared&focus_name=hidden-share", headers=hr).status_code == 404)
-    check("reader versions on denied namespace -> 403",
-          c.get("/api/memory/versions?ns=secretns&name=hidden-ns", headers=hr).status_code == 403)
-    check("reader versions on share-restricted record -> 404",
-          c.get("/api/memory/versions?ns=shared&name=hidden-share", headers=hr).status_code == 404)
-    check("reader version on denied namespace -> 403",
-          c.get("/api/memory/version?ns=secretns&name=hidden-ns&version=0", headers=hr).status_code == 403)
-    check("reader version on share-restricted record -> 404",
-          c.get("/api/memory/version?ns=shared&name=hidden-share&version=0", headers=hr).status_code == 404)
-
-    check("read-only bearer restore -> 403",
-          c.post("/api/memory/restore",
-                 json={"ns": "shared", "name": "hub", "version": 1}, headers=hr).status_code == 403)
-    check("rw bearer restore on allowed record -> 200",
-          c.post("/api/memory/restore",
-                 json={"ns": "shared", "name": "hub", "version": 1}, headers=hw).status_code == 200
-          and s.read("shared", "hub")["content"].startswith("v1 hub"))
-    check("rw bearer restore on share-restricted record -> 404",
-          c.post("/api/memory/restore",
-                 json={"ns": "shared", "name": "hidden-share", "version": 0}, headers=hw).status_code == 404)
-    check("full bearer sees hidden-share and secretns/hidden-ns in graph",
-          {"secretns/hidden-ns", "shared/hidden-share", "shared/behind-hidden", "shared/behind-ns"}
-          <= node_ids(c.get("/api/graph?focus_ns=shared&focus_name=hub&depth=2", headers=hf).json()))
-
-    # ---------- 4. MCP tools ----------
+    # ---------- 3. MCP tools (two-layer ACL) ----------
     print("MCP tools:")
     old_store, old_mode = server.STORE, server.MODE_HTTP
     server.STORE = s
     try:
-        # HTTP mode as reader
         server.MODE_HTTP = True
         tok_agent = server.current_agent.set("reader")
         try:
@@ -302,7 +272,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                   raises(FileNotFoundError, server.get_backlinks, "shared", "hidden-share"))
 
             nb = server.get_graph_neighborhood("shared", "hub", depth=2)
-            check("MCP get_graph_neighborhood filters hidden nodes and blocks traversal",
+            check("MCP get_graph_neighborhood filters hidden nodes and blocks 2-hop traversal",
                   node_ids(nb) == {"shared/hub", "shared/docker", "shared/compose", "shared/net"})
             check("MCP get_graph_neighborhood on denied namespace raises ValueError",
                   raises(ValueError, server.get_graph_neighborhood, "secretns", "hidden-ns"))
@@ -311,17 +281,19 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         finally:
             server.current_agent.reset(tok_agent)
 
-        # HTTP mode as full
         tok_agent = server.current_agent.set("full")
         try:
             bl_full = server.get_backlinks("shared", "hub")
             check("MCP get_backlinks as full sees allowed restricted backlinks",
                   {(b["namespace"], b["name"]) for b in bl_full}
                   == {("secretns", "hidden-ns"), ("shared", "hidden-share")})
+            nb_full = server.get_graph_neighborhood("shared", "hub", depth=2)
+            check("MCP get_graph_neighborhood as full sees allowed restricted nodes",
+                  {"secretns/hidden-ns", "shared/hidden-share", "shared/behind-hidden", "shared/behind-ns"}
+                  <= node_ids(nb_full))
         finally:
             server.current_agent.reset(tok_agent)
 
-        # stdio mode sees everything
         server.MODE_HTTP = False
         nb_stdio = server.get_graph_neighborhood("shared", "hub", depth=2)
         check("MCP stdio mode returns full neighborhood", len(node_ids(nb_stdio)) == 8)

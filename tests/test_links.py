@@ -1,5 +1,5 @@
-"""Test of the shared wiki-link parser (features/links.py), the encrypted
-``memory_links`` index in SecureStore, backfill, ACL filtering, and no plaintext leaks.
+"""Test of the shared wiki-link parser (features/links.py), on-read link graph
+resolution in SecureStore, lifecycle consistency, ACL filtering, and no plaintext leaks.
 """
 
 import os as _os
@@ -20,7 +20,7 @@ ok = True
 
 def check(label: str, cond: bool) -> None:
     global ok
-    ok = ok and cond
+    ok = ok and bool(cond)
     print(f"  {'OK  ' if cond else 'FAIL'} {label}")
 
 
@@ -34,6 +34,10 @@ def raises(exc, fn, *args, **kwargs) -> bool:
 
 def pairs(items: list[dict]) -> set[tuple[str, str]]:
     return {(x["namespace"], x["name"]) for x in items}
+
+
+def edge_set(store: SecureStore, agent: str | None = None) -> set[tuple[str, str]]:
+    return {(e["source"], e["target"]) for e in store.graph(agent=agent)["links"]}
 
 
 # ---------- 1. Parser unit tests ----------
@@ -51,7 +55,7 @@ check("parse_target splits qualified and bare names",
       links.parse_target("work/beta") == ("work", "beta")
       and links.parse_target("alpha") == (None, "alpha"))
 
-# ---------- 2. Resolution priority ----------
+# ---------- 2. Resolution priority & Resolver ----------
 print("Resolution priority:")
 recs = [
     ("work", "item"),
@@ -62,6 +66,7 @@ recs = [
     ("beta", "ambig"),
     ("gamma", "ambig"),
 ]
+resolver = links.Resolver(recs)
 check("same namespace beats shared and others",
       links.resolve_targets(["item"], "work", recs) == [("work", "item")])
 check("shared beats other unique namespaces",
@@ -70,6 +75,10 @@ check("single non-shared match resolves",
       links.resolve_targets(["unique"], "work", recs) == [("alpha", "unique")])
 check("ambiguous bare target across foreign namespaces is skipped",
       links.resolve_targets(["ambig"], "work", recs) == [])
+check("ambiguous_namespaces reports conflicting namespaces",
+      resolver.ambiguous_namespaces("ambig", "work") == ["beta", "gamma"]
+      and resolver.ambiguous_namespaces("item", "work") == []
+      and resolver.ambiguous_namespaces("beta/ambig", "work") == [])
 check("qualified target resolves exact namespace",
       links.resolve_targets(["other/item", "beta/ambig", "missing/item"], "work", recs)
       == [("other", "item"), ("beta", "ambig")])
@@ -79,11 +88,14 @@ check("resolve_targets deduplicates equivalent forms",
       links.resolve_targets(["item", "work/item", "item|Alias"], "work", recs)
       == [("work", "item")])
 
-# ---------- 3. Store lifecycle, backfill, ACL, and plaintext check ----------
+# ---------- 3. Store lifecycle, on-read resolution, ACL, and plaintext check ----------
 print("Store lifecycle:")
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     db = os.path.join(tmp, "memory.db")
     s = SecureStore(db, PW)
+
+    check("no stored memory_links table exists",
+          s.db.execute("SELECT 1 FROM sqlite_master WHERE name='memory_links'").fetchone() is None)
 
     SECRET_NAME = "tajny-nazev-zaznamu"
     SECRET_ALIAS = "SUPER-TAJNY-ALIAS"
@@ -101,15 +113,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           pairs(s.outgoing_links("shared", SECRET_NAME)) == {("shared", "beta")})
     check("backlinks match outgoing link",
           pairs(s.backlinks("shared", "beta")) == {("shared", SECRET_NAME)})
-    check("reverse edge stored without duplicates",
+    check("reverse edge returned without duplicates",
           pairs(s.outgoing_links("shared", "beta")) == {("shared", SECRET_NAME)})
 
     # Forward-linking: creating target later links existing record pointing to it
     s.write(content="Ted uz existuji.", description="future", agent="user",
             namespace="shared", name="budouci", _trusted=True)
-    check("creating a record links existing records referencing it",
+    check("creating a record resolves existing records referencing it",
           pairs(s.backlinks("shared", "budouci")) == {("shared", SECRET_NAME)})
-    check("forward-link did not disturb beta's outgoing link",
+    check("beta's outgoing link stays intact",
           pairs(s.outgoing_links("shared", "beta")) == {("shared", SECRET_NAME)})
 
     # Update removes/changes links
@@ -126,7 +138,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("new link present in gamma backlinks",
           pairs(s.backlinks("shared", "gamma")) == {("shared", SECRET_NAME)})
 
-    # Revert updates links to match restored content
+    # Revert updates resolved links to match restored content
     s.revert("shared", SECRET_NAME, 0, agent="user")
     check("revert restores links from previous version",
           pairs(s.outgoing_links("shared", SECRET_NAME))
@@ -141,7 +153,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
 
     # Delete and restore_deleted
     s.delete("shared", "budouci", agent="user", _trusted=True)
-    check("delete removes incoming edges to deleted record",
+    check("delete drops incoming edges to deleted record",
           pairs(s.outgoing_links("shared", SECRET_NAME)) == {("shared", "beta")})
     deleted_id = next(d["id"] for d in s.deleted("shared") if d["name"] == "budouci")
     s.restore_deleted(deleted_id)
@@ -162,33 +174,27 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             namespace="tempns", name="n1", _trusted=True)
     s.update(namespace="shared", name="gamma", agent="user",
              content="Ref na [[tempns/n1]].", _trusted=True)
-    check("cross-namespace link created",
+    check("cross-namespace link resolved",
           pairs(s.outgoing_links("tempns", "n1")) == {("shared", "beta")}
           and pairs(s.outgoing_links("shared", "gamma")) == {("tempns", "n1")})
     s.delete_namespace("tempns")
     check("delete_namespace clears links to deleted namespace",
           s.outgoing_links("shared", "gamma") == [])
 
-    # Rename namespace updates both ends and rolls back on failure
+    # Rename namespace updates references atomically and rolls back on failure
     s.write(content="Internal [[oldns/b]] and [[shared/beta]].", description="a",
             agent="user", namespace="oldns", name="a", _trusted=True)
     s.write(content="Back [[a]].", description="b",
             agent="user", namespace="oldns", name="b", _trusted=True)
     s.update(namespace="shared", name="gamma", agent="user",
              content="Outside [[oldns/a]].", _trusted=True)
-    before_links = s.db.execute(
-        "SELECT source_namespace, source_name_idx, target_namespace, target_name_idx"
-        " FROM memory_links ORDER BY 1, 2, 3, 4").fetchall()
-    # Force rollback by corrupting one history row
+    before_edges = edge_set(s)
     hid = s.db.execute("SELECT id FROM history WHERE namespace='oldns' LIMIT 1").fetchone()[0]
     orig_ct = s.db.execute("SELECT ct FROM history WHERE id=?", (hid,)).fetchone()[0]
     s.db.execute("UPDATE history SET ct=? WHERE id=?", (b"corrupt", hid))
     s.db.commit()
     check("failed rename_namespace raises", raises(Exception, s.rename_namespace, "oldns", "newns"))
-    after_fail_links = s.db.execute(
-        "SELECT source_namespace, source_name_idx, target_namespace, target_name_idx"
-        " FROM memory_links ORDER BY 1, 2, 3, 4").fetchall()
-    check("failed rename_namespace rolls back memory_links", before_links == after_fail_links)
+    check("failed rename_namespace leaves graph unchanged", before_edges == edge_set(s))
     s.db.execute("UPDATE history SET ct=? WHERE id=?", (orig_ct, hid))
     s.db.commit()
 
@@ -199,11 +205,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
           pairs(s.backlinks("newns", "b")) == {("newns", "a")})
     check("rename_namespace updates cross-namespace links",
           pairs(s.outgoing_links("shared", "gamma")) == {("newns", "a")})
-    check("no leftover rows referencing oldns in memory_links",
-          s.db.execute(
-              "SELECT count(*) FROM memory_links"
-              " WHERE source_namespace='oldns' OR target_namespace='oldns'"
-          ).fetchone()[0] == 0)
 
     # memory_move keeps links consistent (bare link in source ns -> moved target in shared)
     s.write(content="Bare link to [[moveme]].", description="holder",
@@ -221,25 +222,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("memory_move preserves outgoing link from moved record",
           pairs(s.outgoing_links("shared", "moveme")) == {("shared", "beta")})
 
-    # ---------- 4. Backfill on existing DB and rebuild_links() ----------
-    print("Backfill:")
-    expected_count = s.db.execute("SELECT count(*) FROM memory_links").fetchone()[0]
-    check("store has non-empty links before backfill test", expected_count >= 5)
-    s.db.execute("DELETE FROM memory_links")
-    s.db.execute("DELETE FROM meta WHERE k='links_backfilled'")
-    s.db.commit()
-    s.close()
+    # Dynamic resolution always stays consistent with live records
+    s.write(content="Shared target.", description="s", agent="user",
+            namespace="shared", name="dyn", _trusted=True)
+    s.write(content="Points at [[dyn]].", description="d", agent="user",
+            namespace="newns", name="src-dyn", _trusted=True)
+    check("bare link initially resolves to shared/dyn",
+          pairs(s.outgoing_links("newns", "src-dyn")) == {("shared", "dyn")})
+    s.write(content="Local target.", description="l", agent="user",
+            namespace="newns", name="dyn", _trusted=True)
+    check("closer same-namespace target replaces shared/dyn immediately",
+          pairs(s.outgoing_links("newns", "src-dyn")) == {("newns", "dyn")})
+    s.delete("newns", "dyn", agent="user", _trusted=True)
+    check("deleting closer target falls back to shared/dyn immediately",
+          pairs(s.outgoing_links("newns", "src-dyn")) == {("shared", "dyn")})
 
-    s = SecureStore(db, PW)
-    backfilled_count = s.db.execute("SELECT count(*) FROM memory_links").fetchone()[0]
-    check("opening existing DB backfills memory_links automatically",
-          backfilled_count == expected_count)
-    check("links_backfilled marker is stored in meta",
-          s._meta("links_backfilled") is not None)
-    rebuilt = s.rebuild_links()
-    check("rebuild_links returns consistent edge count", rebuilt == expected_count)
-
-    # ---------- 5. Two-layer ACL ----------
+    # ---------- 4. Two-layer ACL ----------
     print("ACL:")
     s.add_agent("reader", {"shared": "r", "secretns": "none", "*": "none"})
     s.add_agent("full", {"shared": "rw", "secretns": "r", "*": "none"})
@@ -269,21 +267,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     check("reader gets FileNotFoundError probing share-denied record",
           raises(FileNotFoundError, s.outgoing_links, "shared", "hidden-share", agent="reader"))
 
-    # Writing as agent must not create edges to unreadable targets
+    # Agent edit keeps owner's link to a hidden target intact
     s.add_agent("writer", {"shared": "rw", "secretns": "none", "*": "none"})
-    s.write(content="Tries [[secretns/hidden-ns]] and [[hidden-share]] and [[beta]].",
-            description="agent note", agent="writer", namespace="shared",
-            name="agent-note", _viewer="writer")
-    check("agent write only links readable targets",
-          pairs(s.outgoing_links("shared", "agent-note")) == {("shared", "beta")})
+    s.update(namespace="shared", name="beta", agent="writer",
+             content=f"Links [[{SECRET_NAME}]], [[secretns/hidden-ns]], [[hidden-share]] edited.",
+             _viewer="writer")
+    check("agent edit does not drop owner's hidden target link",
+          ("shared/beta", "secretns/hidden-ns") in edge_set(s))
+    check("agent still does not see hidden target link in graph",
+          ("shared/beta", "secretns/hidden-ns") not in edge_set(s, agent="writer"))
 
-    # ---------- 6. No plaintext leakage on disk or in memory_links ----------
+    # ---------- 5. No plaintext leakage on disk ----------
     print("Security:")
-    link_rows = s.db.execute("SELECT * FROM memory_links").fetchall()
-    joined_links = repr(link_rows)
-    for forbidden in (SECRET_NAME, SECRET_ALIAS, SECRET_BODY, "hidden-ns", "hidden-share", "beta"):
-        check(f"memory_links does not contain plaintext {forbidden!r}",
-              forbidden not in joined_links)
     s.close()
 
     raw = open(db, "rb").read()

@@ -538,7 +538,8 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
                 "detail": f"{find!r} occurs {found} time(s), not {expect} — nothing was "
                           f"changed. Re-check the text, or pass expect={found}."}
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
-                       content=content.replace(find, replace), note=note)
+                       content=content.replace(find, replace), note=note,
+                       _viewer=_viewer())
     return _with_upkeep({"changed": True, "replacements": found, **out}, namespace, name)
 
 
@@ -747,7 +748,6 @@ def memory_move(namespace: str, name: str, to_namespace: str,
     # this in the other order would silently lose them
     moved_files = STORE.move_attachments(namespace, name, to_namespace, target)
     STORE.delete(namespace, name, agent=_agent(), _moved=True)
-    STORE.sync_incoming_links(to_namespace, target, viewer=_viewer())
     if moved_files:
         out = {**out, "attachments_moved": moved_files}
     return {"moved": f"{namespace}/{name} -> {to_namespace}/{target}", **out}

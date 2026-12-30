@@ -128,13 +128,23 @@ def check_links(records: list[dict]) -> list[dict]:
     `suggestion` -- the likely intended record, usually a rename or a typo.
     """
     names = {r["name"] for r in records}
-    full = {f"{r['namespace']}/{r['name']}" for r in records}
+    resolver = links.Resolver((r["namespace"], r["name"]) for r in records)
     out = []
     for r in records:
         for target in links.extract_targets(r.get("content") or ""):
-            if target in names or target in full:
+            if resolver.resolve(target, r["namespace"]) is not None:
                 continue
+            ambig = resolver.ambiguous_namespaces(target, r["namespace"])
             bare = target.rsplit("/", 1)[-1]
+            if ambig:
+                choices = ", ".join(f"[[{ns}/{bare}]]" for ns in ambig)
+                detail = (f"links to [[{target}]], which is ambiguous across "
+                          f"{', '.join(ambig)} — qualify it as {choices}")
+                f = _finding("broken", "ambiguous-link", r["namespace"], r["name"], detail)
+                f["target"] = target
+                f["candidates"] = [f"{ns}/{bare}" for ns in ambig]
+                out.append(f)
+                continue
             close = difflib.get_close_matches(bare, names, n=1, cutoff=SUGGEST_CUTOFF)
             detail = f"links to [[{target}]], which does not exist"
             if close:

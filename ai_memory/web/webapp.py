@@ -1213,13 +1213,18 @@ def _qs(**params) -> str:
     return "&".join(f"{k}={quote_plus(v)}" for k, v in params.items() if v)
 
 
+def _tag_parts(tag: str) -> list[str]:
+    """Split a hierarchical tag into non-empty path segments."""
+    return [p for p in tag.strip().lstrip("#").split("/") if p]
+
+
 def _tag_matches(record_tags: list[str], want: str) -> bool:
     """Hierarchical prefix match: ``homelab`` matches ``homelab`` and ``homelab/*``."""
-    prefix = want.strip().lstrip("#")
-    if not prefix:
+    want_parts = _tag_parts(want)
+    if not want_parts:
         return True
-    sub = prefix + "/"
-    return any(tg == prefix or tg.startswith(sub) for tg in record_tags)
+    n = len(want_parts)
+    return any(_tag_parts(tg)[:n] == want_parts for tg in record_tags)
 
 
 def _build_tag_tree(records: list[dict]) -> dict:
@@ -1227,7 +1232,7 @@ def _build_tag_tree(records: list[dict]) -> dict:
     for m in records:
         key = (m["namespace"], m["name"])
         for tg in m.get("tags") or []:
-            parts = [p for p in tg.split("/") if p]
+            parts = _tag_parts(tg)
             if not parts:
                 continue
             node = root
@@ -1241,7 +1246,7 @@ def _tag_tree_html(records: list[dict], ns: str, type_: str, tag: str, q: str) -
     tree = _build_tag_tree(records)
     if not tree["children"]:
         return ""
-    active = tag.strip().lstrip("#")
+    active = "/".join(_tag_parts(tag))
 
     def render_nodes(children: dict, prefix: str) -> str:
         items = []
@@ -1446,16 +1451,18 @@ async def memories(request: Request):
     if q:
         # full-text goes through search(), which ranks by score; tag filtering is
         # applied below as a hierarchical prefix match (e.g. homelab -> homelab/*)
-        items = STORE.search(q, namespaces=[ns] if ns else None, limit=500,
-                             type=type_ or None)
+        base_items = STORE.search(q, namespaces=[ns] if ns else None, limit=None if tag else 500,
+                                  type=type_ or None)
     else:
-        items = STORE.list(ns or None, type=type_ or None)
-    if tag:
-        items = [m for m in items if _tag_matches(m.get("tags") or [], tag)]
+        base_items = STORE.list(ns or None, type=type_ or None)
+    items = ([m for m in base_items if _tag_matches(m.get("tags") or [], tag)]
+             if tag else list(base_items))
+    if q:
+        items = items[:500]
     everything = STORE.list()
     namespaces = sorted({m["namespace"] for m in everything})
     types = sorted({m["type"] for m in everything})
-    tag_prefix_count = (sum(1 for m in everything if _tag_matches(m.get("tags") or [], tag))
+    tag_prefix_count = (sum(1 for m in base_items if _tag_matches(m.get("tags") or [], tag))
                         if tag else None)
 
     sizes = STORE.sizes()
@@ -1493,7 +1500,7 @@ async def memories(request: Request):
                    f"{th(t('tags'))}"
                    f"{th(t('updated'))}</tr></thead>"
                    f"<tbody>{rows}</tbody></table></div>")
-    sidebar = _tag_tree_html(everything, ns, type_, tag, q)
+    sidebar = _tag_tree_html(base_items, ns, type_, tag, q)
     main_block = (f"<div class=memlayout>{sidebar}<div class=memmain>{table_block}</div></div>"
                   if sidebar else table_block)
     body = (f"<h2>{esc(title)}</h2>"
@@ -1696,8 +1703,8 @@ MEMORY_EDITOR_JS = r"""<script>
   var acBox = document.getElementById('wiki-ac');
   var placeholders = new Set(meta.placeholders || []);
 
-  var byFull = {};
-  var byName = {};
+  var byFull = Object.create(null);
+  var byName = Object.create(null);
   (meta.records || []).forEach(function (r) {
     var key = r.ns + '/' + r.name;
     byFull[key] = r;
@@ -1761,8 +1768,8 @@ MEMORY_EDITOR_JS = r"""<script>
       return '\x00L' + idx + '\x00';
     });
     s = escHtml(s);
-    s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, function (m, label, url) {
-      var safe = /^(?:https?:\/\/|mailto:|\/(?!\/))/i.test(url);
+    s = s.replace(/\[([^\]\n]+)\]\(([^)\s\x00]+)\)/g, function (m, label, url) {
+      var safe = /^(?:https?:\/\/|mailto:|\/(?![\/\\]))/i.test(url);
       if (!safe) return m;
       return '<a href="' + url + '" rel="noopener noreferrer">' + label + '</a>';
     });
@@ -2035,6 +2042,12 @@ MEMORY_EDITOR_JS = r"""<script>
   var dlgClose = document.getElementById('ver-close-btn');
   var activeVer = null;
 
+  function readError(res, fallback) {
+    return res.json().catch(function () { return {}; }).then(function (d) {
+      return (d && d.error) ? d.error : fallback;
+    });
+  }
+
   function doRestore(ver) {
     var msg = (i18n.confirmRestore || 'Restore version #{n}? Current content will stay in history.').replace('{n}', String(ver));
     if (!window.confirm(msg)) return;
@@ -2046,10 +2059,14 @@ MEMORY_EDITOR_JS = r"""<script>
       },
       body: JSON.stringify({ ns: meta.ns, name: meta.name, version: Number(ver) }),
     }).then(function (res) {
-      if (!res.ok) throw new Error('restore failed');
+      if (!res.ok) {
+        return readError(res, i18n.restoreFail || 'Failed to restore version.').then(function (err) {
+          throw new Error(err);
+        });
+      }
       window.location.href = '/memory?ns=' + encodeURIComponent(meta.ns) + '&name=' + encodeURIComponent(meta.name) + '&saved=1';
-    }).catch(function () {
-      window.alert(i18n.restoreFail || 'Failed to restore version.');
+    }).catch(function (err) {
+      window.alert((err && err.message) || i18n.restoreFail || 'Failed to restore version.');
     });
   }
 
@@ -2060,7 +2077,11 @@ MEMORY_EDITOR_JS = r"""<script>
       activeVer = ver;
       fetch('/api/memory/version?ns=' + encodeURIComponent(meta.ns) + '&name=' + encodeURIComponent(meta.name) + '&version=' + ver)
         .then(function (res) {
-          if (!res.ok) throw new Error('load failed');
+          if (!res.ok) {
+            return readError(res, i18n.loadFail || 'Failed to load version.').then(function (err) {
+              throw new Error(err);
+            });
+          }
           return res.json();
         })
         .then(function (d) {
@@ -2076,8 +2097,8 @@ MEMORY_EDITOR_JS = r"""<script>
           if (typeof dlg.showModal === 'function') dlg.showModal();
           else dlg.setAttribute('open', '');
         })
-        .catch(function () {
-          window.alert(i18n.loadFail || 'Failed to load version.');
+        .catch(function (err) {
+          window.alert((err && err.message) || i18n.loadFail || 'Failed to load version.');
         });
       return;
     }
@@ -2179,7 +2200,7 @@ async def memory_view(request: Request):
             "loadFail": t("Failed to load version."),
             "restoreFail": t("Failed to restore version."),
         },
-    }, ensure_ascii=False).replace("</", "<\\/")
+    }, ensure_ascii=False).replace("<", "\\u003c")
 
     known = STORE.known_tags()
     current = m.get("tags") or []
@@ -3545,7 +3566,7 @@ async def graph_page(request: Request):
             "noNeighborsText": t("No linked neighbors yet."),
             "loadFail": t("Failed to load graph."),
         },
-    }, ensure_ascii=False).replace("</", "<\\/")
+    }, ensure_ascii=False).replace("<", "\\u003c")
 
     body = f"""
 <h2>{esc(t('Knowledge graph'))}</h2>
@@ -3628,23 +3649,16 @@ async def graph_page(request: Request):
 
 
 # ---------- JSON API (graph + version history) ----------
-def _api_auth(request: Request) -> tuple[str | None, bool, JSONResponse | None]:
-    """Authenticate an ``/api/*`` request.
+def _api_auth(request: Request) -> JSONResponse | None:
+    """Authenticate an ``/api/*`` request using the admin web session only.
 
-    Returns ``(agent, is_cookie_session, error_response)``. A Bearer token resolves to
-    an agent subject to both ACL layers; an admin web session runs as the owner
-    (``agent=None``) and requires CSRF verification on POST requests.
+    Agents use the MCP endpoint (``/mcp``), which enforces the MCP IP allow-list
+    and per-agent permissions; ``/api/*`` is restricted to the owner session and
+    requires CSRF verification on POST requests.
     """
-    authz = request.headers.get("authorization", "")
-    if authz[:7].lower() == "bearer ":
-        key = authz[7:].strip()
-        agent = STORE.verify_key(key) if key else None
-        if not agent:
-            return None, False, JSONResponse({"error": "Invalid API key."}, status_code=401)
-        return agent, False, None
     if authed(request):
-        return None, True, None
-    return None, False, JSONResponse({"error": "Authentication required."}, status_code=401)
+        return None
+    return JSONResponse({"error": "Authentication required."}, status_code=401)
 
 
 def _check_api_csrf(request: Request, body_csrf: str) -> bool:
@@ -3653,9 +3667,9 @@ def _check_api_csrf(request: Request, body_csrf: str) -> bool:
     return bool(tok) and secrets.compare_digest(sent, tok)
 
 
-def _content_versions(ns: str, name: str, agent: str | None) -> list[dict]:
+def _content_versions(ns: str, name: str) -> list[dict]:
     """Content-bearing history entries whose indices match ``SecureStore.revert()``."""
-    return [h for h in STORE.history(ns, name, agent=agent) if h.get("content") is not None]
+    return [h for h in STORE.history(ns, name) if h.get("content") is not None]
 
 
 def _parse_int(value) -> int | None:
@@ -3671,7 +3685,7 @@ def _parse_int(value) -> int | None:
 
 
 async def api_graph(request: Request):
-    agent, _cookie, err = _api_auth(request)
+    err = _api_auth(request)
     if err is not None:
         return err
     q = request.query_params
@@ -3687,11 +3701,8 @@ async def api_graph(request: Request):
         if parsed is None or parsed < 0:
             return JSONResponse({"error": "depth must be a non-negative integer."}, status_code=400)
         depth = parsed
-    if agent is not None and focus_ns is not None and not STORE.can(agent, focus_ns, "r"):
-        return JSONResponse({"error": "Access denied."}, status_code=403)
     try:
-        data = STORE.graph(tag=tag, focus_ns=focus_ns, focus_name=focus_name,
-                           depth=depth, agent=agent)
+        data = STORE.graph(tag=tag, focus_ns=focus_ns, focus_name=focus_name, depth=depth)
     except FileNotFoundError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
     except ValueError as e:
@@ -3700,17 +3711,15 @@ async def api_graph(request: Request):
 
 
 async def api_memory_versions(request: Request):
-    agent, _cookie, err = _api_auth(request)
+    err = _api_auth(request)
     if err is not None:
         return err
     ns = request.query_params.get("ns", "").strip()
     name = request.query_params.get("name", "").strip()
     if not ns or not name:
         return JSONResponse({"error": "Both ns and name are required."}, status_code=400)
-    if agent is not None and not STORE.can(agent, ns, "r"):
-        return JSONResponse({"error": "Access denied."}, status_code=403)
     try:
-        versions = _content_versions(ns, name, agent)
+        versions = _content_versions(ns, name)
         norm_ns, norm_name = _safe(ns), _safe(name)
     except FileNotFoundError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
@@ -3735,7 +3744,7 @@ async def api_memory_versions(request: Request):
 
 
 async def api_memory_version(request: Request):
-    agent, _cookie, err = _api_auth(request)
+    err = _api_auth(request)
     if err is not None:
         return err
     ns = request.query_params.get("ns", "").strip()
@@ -3744,10 +3753,8 @@ async def api_memory_version(request: Request):
     if not ns or not name or ver is None:
         return JSONResponse(
             {"error": "ns, name, and integer version are required."}, status_code=400)
-    if agent is not None and not STORE.can(agent, ns, "r"):
-        return JSONResponse({"error": "Access denied."}, status_code=403)
     try:
-        versions = _content_versions(ns, name, agent)
+        versions = _content_versions(ns, name)
         norm_ns, norm_name = _safe(ns), _safe(name)
     except FileNotFoundError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
@@ -3775,7 +3782,7 @@ async def api_memory_version(request: Request):
 
 
 async def api_memory_restore(request: Request):
-    agent, is_cookie, err = _api_auth(request)
+    err = _api_auth(request)
     if err is not None:
         return err
     ctype = request.headers.get("content-type", "").lower()
@@ -3788,7 +3795,7 @@ async def api_memory_restore(request: Request):
             return JSONResponse({"error": "JSON body must be an object."}, status_code=400)
     else:
         payload = await request.form()
-    if is_cookie and not _check_api_csrf(request, str(payload.get("csrf") or "")):
+    if not _check_api_csrf(request, str(payload.get("csrf") or "")):
         return JSONResponse({"error": "CSRF token mismatch."}, status_code=403)
     ns = str(payload.get("ns") or "").strip()
     name = str(payload.get("name") or "").strip()
@@ -3798,11 +3805,8 @@ async def api_memory_restore(request: Request):
             {"error": "ns, name, and integer version are required."}, status_code=400)
     if ver < 0:
         return JSONResponse({"error": f"Version {ver} does not exist."}, status_code=404)
-    if agent is not None and not STORE.can(agent, ns, "w"):
-        return JSONResponse({"error": "Access denied."}, status_code=403)
     try:
-        rec = STORE.revert(ns, name, ver, agent=agent or "user",
-                           _trusted=(agent is None), _viewer=agent)
+        rec = STORE.revert(ns, name, ver, agent="user", _trusted=True)
     except (FileNotFoundError, IndexError) as e:
         return JSONResponse({"error": str(e)}, status_code=404)
     except ValueError as e:
