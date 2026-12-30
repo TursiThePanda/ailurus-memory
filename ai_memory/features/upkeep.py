@@ -60,6 +60,7 @@ FIX_BY_CHECK = {
     "unstructured": "safe",
     "long-description": "safe",
     "empty": "ask_user",
+    "ambiguous-link": "ask_user",
     "pending": "ask_user",
     "unverified": "ask_user",
     "overlap": "ask_user",

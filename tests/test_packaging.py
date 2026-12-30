@@ -93,10 +93,13 @@ def main():
     check("the installer announces the version in version.py",
           f'#define AppVersion "{version.__version__}"' in iss, version.__version__)
 
+    for spec_name in ("ai-memory.spec", "ailurus-memory-mac.spec"):
+        spec = (HERE / "packaging" / spec_name).read_text(encoding="utf-8")
+        for asset in ("ai-memory-64.png", "ai-memory.svg", "graph.js"):
+            check(f"{spec_name} ships {asset}", f"'{asset}'" in spec)
+            check(f"...and {asset} exists to be shipped", (HERE / "ai_memory" / "assets" / asset).exists())
+        check(f"{spec_name} includes ai_memory.features.links", "'ai_memory.features.links'" in spec)
     spec = (HERE / "packaging" / "ai-memory.spec").read_text(encoding="utf-8")
-    for asset in ("ai-memory-64.png", "ai-memory.svg"):
-        check(f"the bundle ships {asset}", asset in spec)
-        check(f"...and {asset} exists to be shipped", (HERE / "ai_memory" / "assets" / asset).exists())
     # Everything the frozen binary reaches only by re-invoking itself or importing lazily.
     for mod in ("ai_memory.desktop.passdialog", "ai_memory.core.version",
                 "ai_memory.desktop.tray", "ai_memory.server.app", "ai_memory.server.server",
@@ -125,8 +128,10 @@ def main():
     server_src = (HERE / "ai_memory" / "server" / "server.py").read_text(encoding="utf-8")
     tools = [n.name for n in ast.parse(server_src).body
              if isinstance(n, ast.FunctionDef)
-             and any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "tool"
+             and any((isinstance(d, ast.Name) and d.id == "tool")
+                     or (isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "tool")
                      for d in n.decorator_list)]
+    check("MCP tool discovery finds tools", len(tools) > 0, str(tools))
     readme = (HERE / "docs" / "user-guide.md").read_text(encoding="utf-8")  # the full guide since 1.2.0
     undocumented = [t for t in tools if f"`{t}`" not in readme]
     check(f"all {len(tools)} MCP tools appear in docs/user-guide.md", not undocumented,

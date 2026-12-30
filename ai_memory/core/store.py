@@ -22,6 +22,7 @@ from pathlib import Path
 import os
 
 from ai_memory.core.crypto import Cipher, derive_kek, unwrap_dek, wrap_dek
+from ai_memory.features import links
 
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 PERMS = ("none", "r", "rw")
@@ -790,7 +791,7 @@ class SecureStore:
                 for ns, p in payloads if self.can_record(agent, p)]
 
     def search(self, query: str, *, namespaces: list[str] | None = None,
-               limit: int = 10, type: str | None = None,
+               limit: int | None = 10, type: str | None = None,
                tags: list[str] | None = None, agent: str | None = None) -> list[dict]:
         terms = [t for t in SLUG_RE.split(query.lower()) if t]
         if not terms:
@@ -1008,11 +1009,12 @@ class SecureStore:
                         raise ValueError("an attachment belongs to no known record; "
                                          "nothing was changed")
                 for idx, name in names.items():
+                    new_idx = self._idx(new, name)
                     for table in ("memories", "history", "vectors", "attachments", "reads"):
                         self.db.execute(
                             f"UPDATE {table} SET namespace=?, name_idx=?"
                             " WHERE namespace=? AND name_idx=?",
-                            (new, self._idx(new, name), old, idx))
+                            (new, new_idx, old, idx))
                 for table in ("vectors", "reads"):  # derived data of nothing
                     self.db.execute(f"DELETE FROM {table} WHERE namespace=?", (old,))
 
@@ -1215,11 +1217,13 @@ class SecureStore:
                           _share=p.get("share"), reminder=p.get("reminder"),
                           _trusted=True, _only_new=True)
 
-    def revert(self, namespace: str, name: str, version: int, *, agent: str) -> dict:
+    def revert(self, namespace: str, name: str, version: int, *, agent: str,
+               _trusted: bool = False, _viewer: str | None = None) -> dict:
+        rec_viewer = None if _trusted else agent
         with self._lock:
             lives = self._lives(namespace, self._idx(namespace, name))
             versions = [(life, p) for life in lives
-                        if life["gov"] is None or self.can_record(agent, life["gov"])
+                        if life["gov"] is None or self.can_record(rec_viewer, life["gov"])
                         for _, _, _, _, p in life["rows"] if p.get("content") is not None]
         if not versions:
             raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
@@ -1240,7 +1244,8 @@ class SecureStore:
                           # tag may be the very one that was deleted
                           new_tags=t.get("tags"),
                           _author=t.get("author"), _created=t.get("created"),
-                          _share=share, reminder=t.get("reminder"))
+                          _share=share, reminder=t.get("reminder"),
+                          _trusted=_trusted, _viewer=_viewer)
 
     # ---------- auth (agents / keys / permissions) ----------
     def _agent_rec(self, name: str):
@@ -1345,11 +1350,158 @@ class SecureStore:
             self.db.execute("UPDATE agents SET nonce=?, ct=? WHERE name=?", (nonce, ct, name))
             self.db.commit()
 
-    def can(self, agent: str | None, namespace: str, need: str) -> bool:
+    # ---------- wiki links ----------
+    def _visible_records_unlocked(self, viewer: str | None) -> list[tuple[str, str, dict]]:
+        """All live ``(namespace, name_idx, payload)`` rows visible to ``viewer``."""
+        rows = self.db.execute(
+            "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall()
+        readable = {ns: viewer is None or self._can_unlocked(viewer, ns, "r")
+                    for ns in {r[0] for r in rows}}
+        out: list[tuple[str, str, dict]] = []
+        for ns, idx, nonce, ct in rows:
+            if not readable[ns]:
+                continue
+            p = self.cipher.decrypt(nonce, ct)
+            if self.can_record(viewer, p):
+                out.append((ns, idx, p))
+        return out
+
+    @staticmethod
+    def _edges(records: list[tuple[str, str, dict]]) -> list[tuple[tuple, tuple]]:
+        """``(source, target)`` pairs of ``(namespace, name)``, from the record texts.
+
+        Computed on read from records the viewer may see. Nothing is stored, so it
+        cannot go stale, and hidden records cannot influence how a link resolves.
+        """
+        resolver = links.Resolver((ns, p["name"]) for ns, _, p in records)
+        out: dict[tuple, None] = {}
+        for ns, _, p in records:
+            src = (ns, p["name"])
+            for target in links.extract_targets(p.get("content") or ""):
+                hit = resolver.resolve(target, ns)
+                if hit is not None and hit != src:
+                    out[(src, hit)] = None
+        return list(out)
+
+    def _neighbors(self, namespace: str, name: str, *, outgoing: bool,
+                   agent: str | None = None) -> list[dict]:
+        me = (_safe(namespace), _safe(name))
+        with self._lock:
+            records = self._visible_records_unlocked(agent)
+        by_pair = {(ns, p["name"]): p for ns, _, p in records}
+        if me not in by_pair:
+            raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+        others = sorted((dst if outgoing else src) for src, dst in self._edges(records)
+                        if (src if outgoing else dst) == me)
+        return [{"namespace": ns, "name": n,
+                 "description": by_pair[(ns, n)].get("description", ""),
+                 "relation_type": "wiki_link"} for ns, n in others]
+
+    def outgoing_links(self, namespace: str, name: str, *,
+                       agent: str | None = None) -> list[dict]:
+        """Records linked FROM ``namespace/name``, filtered by both ACL layers."""
+        return self._neighbors(namespace, name, outgoing=True, agent=agent)
+
+    def backlinks(self, namespace: str, name: str, *,
+                  agent: str | None = None) -> list[dict]:
+        """Records linking TO ``namespace/name``, filtered by both ACL layers."""
+        return self._neighbors(namespace, name, outgoing=False, agent=agent)
+
+    def graph(self, *, tag: str | None = None, focus_ns: str | None = None,
+              focus_name: str | None = None, depth: int = 1,
+              agent: str | None = None) -> dict:
+        """Return wiki-link graph nodes and edges filtered by both ACL layers.
+
+        Supports optional hierarchical tag prefix filtering (``tag`` matches ``tag``
+        or ``tag/...``) and optional local undirected BFS neighborhood around
+        ``(focus_ns, focus_name)`` up to ``depth`` hops (capped at 5). Hidden nodes
+        are excluded before traversal, so BFS never leaks paths through restricted
+        records.
+        """
+        from collections import deque
+
+        focus_mode = focus_ns is not None or focus_name is not None
+        if focus_mode and not (focus_ns and focus_name):
+            raise ValueError("both focus_ns and focus_name are required")
+        if depth < 0:
+            raise ValueError("depth must be >= 0")
+        depth = min(depth, 5)
+
+        with self._lock:
+            records = self._visible_records_unlocked(agent)
+            rec_by_idx: dict[tuple[str, str], dict] = {}
+            key_by_pair: dict[tuple[str, str], tuple[str, str]] = {}
+            id_by_idx: dict[tuple[str, str], str] = {}
+            for ns, idx, p in records:
+                k = (ns, idx)
+                rec_by_idx[k] = p
+                key_by_pair[(ns, p["name"])] = k
+                id_by_idx[k] = f"{ns}/{p['name']}"
+
+        visible_edges: list[tuple[tuple[str, str], tuple[str, str], str]] = []
+        adj: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        for src, dst in self._edges(records):
+            sk, tk, rel = key_by_pair[src], key_by_pair[dst], "wiki_link"
+            visible_edges.append((sk, tk, rel))
+            adj.setdefault(sk, set()).add(tk)
+            adj.setdefault(tk, set()).add(sk)
+
+        visited: dict[tuple[str, str], int] = {}
+        if focus_mode:
+            f_ns, f_name = _safe(focus_ns or ""), _safe(focus_name or "")
+            start = key_by_pair.get((f_ns, f_name))
+            if start is None:
+                raise FileNotFoundError(f"memory does not exist: {focus_ns}/{focus_name}")
+            visited[start] = 0
+            q = deque([(start, 0)])
+            while q:
+                cur, dist = q.popleft()
+                if dist >= depth:
+                    continue
+                for nxt in adj.get(cur, ()):
+                    if nxt not in visited:
+                        visited[nxt] = dist + 1
+                        q.append((nxt, dist + 1))
+            active = set(visited)
+        else:
+            active = set(rec_by_idx)
+
+        want_parts = [p for p in (tag or "").strip().lstrip("#").split("/") if p]
+        if want_parts:
+            n_parts = len(want_parts)
+            active = {
+                k for k in active
+                if any([p for p in tg.strip().lstrip("#").split("/") if p][:n_parts] == want_parts
+                       for tg in (rec_by_idx[k].get("tags") or []))
+            }
+
+        nodes = [
+            {
+                "id": id_by_idx[k],
+                "namespace": k[0],
+                "name": rec_by_idx[k]["name"],
+                "label": rec_by_idx[k]["name"],
+                "description": rec_by_idx[k].get("description", ""),
+                "tags": rec_by_idx[k].get("tags") or [],
+                **({"distance": visited[k]} if focus_mode else {}),
+            }
+            for k in sorted(active, key=lambda k: (k[0], rec_by_idx[k]["name"]))
+        ]
+        active_edges = sorted(
+            (id_by_idx[sk], id_by_idx[tk], rel)
+            for sk, tk, rel in visible_edges
+            if sk in active and tk in active
+        )
+        links_out = [
+            {"source": src, "target": dst, "type": rel}
+            for src, dst, rel in active_edges
+        ]
+        return {"nodes": nodes, "links": links_out}
+
+    def _can_unlocked(self, agent: str | None, namespace: str, need: str) -> bool:
         if agent is None:
             return False
-        with self._lock:
-            rec = self._agent_rec(agent)
+        rec = self._agent_rec(agent)
         if not rec:
             return False
         perms = normalize_permissions(rec.get("permissions"))
@@ -1358,3 +1510,7 @@ class SecureStore:
         # fell through to "*" and then opened the very same record.
         p = perms.get(slugify(namespace), perms.get("*", "none"))
         return (need == "r" and p in ("r", "rw")) or (need == "w" and p == "rw")
+
+    def can(self, agent: str | None, namespace: str, need: str) -> bool:
+        with self._lock:
+            return self._can_unlocked(agent, namespace, need)

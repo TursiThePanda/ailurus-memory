@@ -22,7 +22,7 @@ NAME = 'Ailurus Memory'
 BUNDLE_ID = 'io.github.tursithepanda.ailurus-memory'
 
 DATAS = [(os.path.join(ROOT, 'ai_memory', 'assets', f), os.path.join('ai_memory', 'assets'))
-         for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg')]
+         for f in ('ai-memory-64.png', 'ai-memory.svg', 'ailurus.svg', 'ram-favicon.svg', 'graph.js')]
 DATAS += [(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar', f),
            os.path.join('ai_memory', 'assets', 'menubar'))
           for f in sorted(os.listdir(os.path.join(ROOT, 'ai_memory', 'assets', 'menubar')))]
@@ -39,7 +39,7 @@ HIDDEN = [
     'ai_memory.features.backup', 'ai_memory.features.embed', 'ai_memory.features.semantic',
     'ai_memory.features.export', 'ai_memory.core.keystore', 'ai_memory.server.netconf',
     'ai_memory.features.timeline', 'ai_memory.features.reminders',
-    'ai_memory.features.clock', 'tzdata',
+    'ai_memory.features.clock', 'ai_memory.features.links', 'tzdata',
     'keyring.backends.macOS', 'keyring.backends.chainer', 'keyring.backends.fail',
     'ai_memory.core.version', 'ai_memory.core.launchagent',
     'uvicorn.loops.auto', 'uvicorn.protocols.http.auto',

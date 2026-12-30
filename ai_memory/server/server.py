@@ -386,7 +386,9 @@ def memory_write(content: str, description: str, namespace: str | None = None,
     saved. Give it on every write.
 
     Tags must already exist — memory_tags returns the list. You may create a new tag
-    only after the user approves it, and you must name it in `new_tags`.
+    only after the user approves it, and you must name it in `new_tags`. Prefer
+    hierarchical tags (e.g. `category/subcategory`) when they fit the taxonomy, and
+    link related records with `[[existing-name]]` or `[[namespace/name]]`.
 
     Keep `description` under ~300 characters: what the subject is, its current state,
     where to read on. It is returned with every search hit and list entry; history
@@ -452,7 +454,9 @@ def memory_update(namespace: str, name: str, content: str | None = None,
                   due: str | None = None, about: list[str] | None = None,
                   done: bool | None = None) -> dict:
     """Update an existing memory (including a foreign or shared one). Records you as
-    updated_by; the history is kept. The same tag rules as memory_write apply.
+    updated_by; the history is kept. The same tag rules as memory_write apply. Link
+    related records with `[[existing-name]]` or `[[namespace/name]]` and prefer
+    existing hierarchical tags (`category/subcategory`) where they fit.
 
     When the state changes, rewrite `description` to the current state (under ~300
     characters) rather than appending the news to it.
@@ -534,7 +538,8 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
                 "detail": f"{find!r} occurs {found} time(s), not {expect} — nothing was "
                           f"changed. Re-check the text, or pass expect={found}."}
     out = STORE.update(namespace=namespace, name=name, agent=_agent(),
-                       content=content.replace(find, replace), note=note)
+                       content=content.replace(find, replace), note=note,
+                       _viewer=_viewer())
     return _with_upkeep({"changed": True, "replacements": found, **out}, namespace, name)
 
 
@@ -908,7 +913,27 @@ def memory_revert(namespace: str, name: str, version: int) -> dict:
     memory_history, counting only the versions that have content; 0 = oldest,
     -1 = the newest one)."""
     _enforce(namespace, "w")
-    return STORE.revert(namespace, name, version, agent=_agent())
+    return STORE.revert(namespace, name, version, agent=_agent(), _viewer=_viewer())
+
+
+@tool
+def get_backlinks(namespace: str, name: str) -> list[dict]:
+    """Records that link TO `namespace/name` via [[wiki-links]].
+
+    Respects both namespace permissions and per-record `share` restrictions: records
+    you may not read are omitted."""
+    _enforce(namespace, "r")
+    return STORE.backlinks(namespace, name, agent=_viewer())
+
+
+@tool
+def get_graph_neighborhood(namespace: str, name: str, depth: int = 1) -> dict:
+    """Return the local wiki-link graph around `namespace/name` up to `depth` hops.
+
+    Follows both outgoing links and backlinks, strictly filtered by your ACL: nodes
+    you may not read are excluded before traversal, so hidden paths are never leaked."""
+    _enforce(namespace, "r")
+    return STORE.graph(focus_ns=namespace, focus_name=name, depth=depth, agent=_viewer())
 
 
 class BearerAuthMiddleware:

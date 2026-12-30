@@ -67,7 +67,8 @@ async def run(key_wide: str, key_narrow: str) -> bool:
             props, required = tools[tool]["properties"], tools[tool].get("required", [])
             check(f"{tool}: new parameters are published and optional",
                   all(p in props and p not in required for p in new))
-        check("no new tool was added", "memory_remind" not in tools and len(tools) == 21)
+        check("no reminder tool was added (graph tools bring total to 23)",
+              "memory_remind" not in tools and len(tools) == 23)
 
         made = payload(await s.call_tool("memory_write", {
             "content": "", "description": "Renew the certificate", "namespace": "shared",

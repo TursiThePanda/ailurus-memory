@@ -256,7 +256,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 
 ## MCP tools
 
-21 of them. The descriptions below come from the tool definitions themselves — an agent sees the same text on connect, so this table cannot drift from what the server actually offers (`tests/test_packaging.py` checks that every tool appears here).
+23 of them. The descriptions below come from the tool definitions themselves — an agent sees the same text on connect, so this table cannot drift from what the server actually offers (`tests/test_packaging.py` checks that every tool appears here).
 
 
 **Reading**
@@ -269,6 +269,8 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | `memory_semantic_search` | Search the memory by MEANING — finds records that share no words with the query. |
 | `memory_similar` | Records covering ground similar to this one, by meaning rather than words. |
 | `memory_tags` | Existing tags with a record count. Look here BEFORE inventing a new one — a new tag can only be created after the user approves it (the new_tags … |
+| `get_backlinks` | Records that link TO `namespace/name` via `[[wiki-links]]`, computed on read and filtered by both ACL layers. |
+| `get_graph_neighborhood` | Return the local wiki-link graph around `namespace/name` up to `depth` hops, strictly filtered by both ACL layers before traversal. |
 
 
 **Writing**

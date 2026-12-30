@@ -534,6 +534,41 @@ CS = {
     "Upload a certificate and key first.": "Nejdřív nahraj certifikát a klíč.",
     "Both files are needed.": "Jsou potřeba oba soubory.",
     "Invalid request (CSRF).": "Neplatný požadavek (CSRF).",
+    # second brain UI (PR 3)
+    "Folders": "Složky",
+    "All": "Vše",
+    "Backlinks": "Zpětné odkazy",
+    "No other records link here yet.": "Žádný jiný záznam sem zatím neodkazuje.",
+    "Edit": "Upravit",
+    "Split": "Rozdělený",
+    "Close": "Zavřít",
+    "Changes": "Změny",
+    "Actions": "Akce",
+    "Restore this version": "Obnovit tuto verzi",
+    "Restore version #{n}? Current content will stay in history.":
+        "Obnovit verzi #{n}? Současný obsah zůstane v historii.",
+    "Insert wiki-link": "Vložit wiki-odkaz",
+    "Broken link: target record does not exist": "Rozbitý odkaz: cílový záznam neexistuje",
+    "No matching records": "Žádné odpovídající záznamy",
+    "Failed to load version.": "Nepodařilo se načíst verzi.",
+    "Failed to restore version.": "Nepodařilo se obnovit verzi.",
+    # knowledge graph UI (PR 4)
+    "Graph": "Graf",
+    "Knowledge graph": "Vědomostní graf",
+    "Local graph": "Lokální graf",
+    "Open full graph": "Otevřít celý graf",
+    "Reset view": "Resetovat pohled",
+    "Zoom in": "Přiblížit",
+    "Zoom out": "Oddálit",
+    "Depth": "Hloubka",
+    "Highlight…": "Zvýraznit…",
+    "No linked neighbors yet.": "Zatím žádné propojené záznamy.",
+    "No records match this filter.": "Tomuto filtru neodpovídají žádné záznamy.",
+    "Drag nodes to move, scroll to zoom, click a node to open.":
+        "Uzly lze přesouvat tažením, kolečkem přibližovat, kliknutím záznam otevřeš.",
+    "Show all": "Zobrazit vše",
+    "Focus": "Zaměření",
+    "Failed to load graph.": "Nepodařilo se načíst graf.",
 }
 
 
