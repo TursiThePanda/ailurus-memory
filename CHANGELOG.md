@@ -10,6 +10,10 @@ private repository; their entries are summaries of its history.
 - An attachment with a letter outside Latin-1 in its name, such as "ř", can be downloaded from the
   admin web. It ended in an error 500.
 - The folders beside the list of records show an arrow instead of "b8".
+- Search by meaning works again in a new installation from source (`install.sh --semantic` or
+  pip). It installed `tokenizers` 1.0, which has another interface, and search went by words only
+  without saying so. The version is now held below 1.0. To repair an existing installation:
+  `pip install 'tokenizers<1'`. The container is not affected.
 
 ## [1.13.0] — 2026-12-31
 

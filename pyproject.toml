@@ -42,7 +42,8 @@ qt = [
 ]
 semantic = [
     "onnxruntime>=1.17",
-    "tokenizers>=0.15",
+    # 1.0 has another interface (no enable_padding): embed.py fails with it
+    "tokenizers>=0.15,<1",
     "numpy>=1.24",
 ]
 
