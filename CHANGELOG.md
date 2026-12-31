@@ -6,6 +6,11 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Fixed
+- An attachment with a letter outside Latin-1 in its name, such as "ř", can be downloaded from the
+  admin web. It ended in an error 500.
+- The folders beside the list of records show an arrow instead of "b8".
+
 ## [1.13.0] — 2026-12-31
 
 ### Added

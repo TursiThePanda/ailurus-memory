@@ -360,6 +360,23 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert "attachment;" in r.headers.get("content-disposition", "")
     assert r.headers.get("x-content-type-options") == "nosniff"
 
+    # A header is Latin-1 only, so a name with "ř" ended in a 500. A quote or a line break
+    # in a name must not reach the header as it is.
+    for given, plain, full in (
+            ("příloha č. 1.txt", "p__loha _. 1.txt", "p%C5%99%C3%ADloha%20%C4%8D.%201.txt"),
+            ('a"; filename="b.txt', "a_; filename=_b.txt", "a%22%3B%20filename%3D%22b.txt"),
+            ("a\r\nX-Evil: 1\\.txt", "a__X-Evil: 1_.txt", "a__X-Evil%3A%201%5C.txt")):
+        odd = s.attach("shared", "seed", data=b"odd name", filename=given, agent="user",
+                       _trusted=True)["id"]
+        r = TestClient(webapp.app, cookies=c.cookies, raise_server_exceptions=False).get(
+            f"/memory/attachment?ns=shared&name=seed&id={odd}")
+        assert r.status_code == 200 and r.content == b"odd name", (given, r.status_code)
+        assert r.headers["content-disposition"] == (
+            f"attachment; filename=\"{plain}\"; filename*=UTF-8''{full}"), r.headers
+        assert "x-evil" not in r.headers
+        s.detach("shared", "seed", odd, agent="user", _trusted=True)
+    print("attachment names outside Latin-1 OK")
+
     r = c.post("/memory/attachment/upload",
                data={"ns": "shared", "name": "seed"},
                files={"file": ("x.png", b"x", "image/png")}, follow_redirects=False)
@@ -765,3 +782,10 @@ assert ".warn{color:var(--warn)}" in webapp.CSS and "--warn:" in webapp.CSS
 assert ".stale{color:var(--warn)}" in webapp.CSS, "a stale record is a warning, not an error"
 assert "class=err>" not in open(webapp.__file__, encoding="utf-8").read(), "no such CSS class"
 print("colour rule OK")
+
+# "\\25b8" in a plain Python string is a control character and "b8", and the folders of the
+# record list showed exactly that instead of an arrow
+assert not re.search(r"[\x00-\x08\x0b-\x1f]", webapp.CSS), "a CSS escape needs a double backslash"
+assert r'.treebranch>summary::before{content:"\25b8"' in webapp.CSS
+assert r'.treebranch[open]>summary::before{content:"\25be"' in webapp.CSS
+print("folder arrows OK")

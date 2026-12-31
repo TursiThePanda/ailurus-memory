@@ -17,6 +17,7 @@ from functools import lru_cache, partial
 import html
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -24,7 +25,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 import uvicorn
 from starlette.applications import Starlette
@@ -248,9 +249,9 @@ textarea.editor{width:100%;font-family:ui-monospace,monospace;font-size:.9rem;
 .treebranch>summary{display:flex;align-items:center;gap:.2rem;cursor:pointer;list-style:none;
                     padding:.08rem 0}
 .treebranch>summary::-webkit-details-marker{display:none}
-.treebranch>summary::before{content:"\25b8";color:var(--muted);font-size:.75rem;width:.85rem;
+.treebranch>summary::before{content:"\\25b8";color:var(--muted);font-size:.75rem;width:.85rem;
                             text-align:center;flex:none}
-.treebranch[open]>summary::before{content:"\25be"}
+.treebranch[open]>summary::before{content:"\\25be"}
 .treebranch>summary>.treeitem{flex:1;min-width:0}
 .treeleaf>.treeitem{margin-left:1rem}
 .edbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.35rem;
@@ -1614,6 +1615,14 @@ async def memories(request: Request):
 
 
 # ---------- attachments ----------
+def _as_attachment(filename: str) -> str:
+    """Content-Disposition for any file name. A header holds Latin-1 only, so the real name
+    goes into `filename*` (RFC 6266) and `filename` is a plain copy for old clients."""
+    name = re.sub(r"[\x00-\x1f\x7f]", "_", filename)
+    plain = re.sub(r'[^ -~]|["\\]', "_", name)
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='', errors='replace')}"
+
+
 async def attachment_download(request: Request):
     if not authed(request):
         return RedirectResponse("/login", 303)
@@ -1631,7 +1640,7 @@ async def attachment_download(request: Request):
             # `attachment` and a quoted filename: an attachment is arbitrary
             # user-supplied content, and rendering it inline would let an uploaded
             # .html or .svg run script in the admin session's origin.
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": _as_attachment(filename),
             "X-Content-Type-Options": "nosniff",
         })
 
