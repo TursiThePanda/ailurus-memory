@@ -40,7 +40,7 @@ from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.features import usage
 from ai_memory.core import paths
-from ai_memory.core.store import SecureStore, rev, slugify
+from ai_memory.core.store import SecureStore, lf, rev, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -621,7 +621,8 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
         raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
     if not find:
         raise ValueError("`find` is empty")
-    content = rec["content"]
+    # a record saved in the admin web by an older version can hold CR LF, which nobody sees
+    content, find, replace = lf(rec["content"]), lf(find), lf(replace)
     found = content.count(find)
     if found != expect:
         return {"changed": False, "found": found, "expected": expect,
@@ -629,7 +630,7 @@ def memory_edit(namespace: str, name: str, find: str, replace: str,
                           f"changed. Re-check the text, or pass expect={found}."}
     new = content.replace(find, replace)
     out = STORE.update(namespace=namespace, name=name, agent=_agent(), content=new,
-                       note=note, _viewer=_viewer(), if_rev=rev(content))
+                       note=note, _viewer=_viewer(), if_rev=rev(rec["content"]))
     _renew(out["namespace"], out["name"])
     if verified:
         out.update(_verify(out["namespace"], out["name"]))

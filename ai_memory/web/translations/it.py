@@ -281,6 +281,7 @@ TEXTS = {
     "Last export failed": "Ultima esportazione non riuscita",
     "Nothing exported yet.": "Ancora nessuna esportazione.",
     "The export failed.": "L’esportazione non è riuscita.",
+    "no destination folder is configured": "nessuna cartella di destinazione configurata",
     "The copy did not verify": "La copia non ha superato la verifica",
     "The interval and the number of copies must be numbers.":
         "L’intervallo e il numero di copie devono essere numeri.",
@@ -550,8 +551,8 @@ TEXTS = {
     "Nothing found.": "Nessun risultato.",
     "all records": "tutti i record",
     "The meaning model is not installed, so only words are searched.": "Il modello del significato non è installato, quindi si cercano solo le parole.",
-    "What an agent finds for a question, in what order and why.": "Cosa trova un agente per una domanda, in che ordine e perché.",
     "Search by meaning does not work, so only words are searched.": "La ricerca per significato non funziona, quindi si cercano solo le parole.",
+    "What an agent finds for a question, in what order and why.": "Cosa trova un agente per una domanda, in che ordine e perché.",
     "Question": "Domanda",
     "as the agent": "come agente",
     "Search": "Cerca",

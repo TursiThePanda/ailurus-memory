@@ -255,6 +255,7 @@ CS = {
     "Last export failed": "Posledn\u00ed export selhal",
     "Nothing exported yet.": "Zat\u00edm se nic neexportovalo.",
     "The export failed.": "Export selhal.",
+    "no destination folder is configured": "není nastavená cílová složka",
     "The copy did not verify": "Kopie nepro\u0161la ov\u011b\u0159en\u00edm",
     "The interval and the number of copies must be numbers.":
         "Interval a po\u010det kopi\u00ed mus\u00ed b\u00fdt \u010d\u00edsla.",
@@ -573,8 +574,8 @@ CS = {
     "Nothing found.": "Nic se nenašlo.",
     "all records": "všechny záznamy",
     "The meaning model is not installed, so only words are searched.": "Model pro hledání podle významu není nainstalovaný, hledá se jen podle slov.",
-    "What an agent finds for a question, in what order and why.": "Co agent na dotaz najde, v jakém pořadí a proč.",
     "Search by meaning does not work, so only words are searched.": "Hledání podle významu nefunguje, hledá se jen podle slov.",
+    "What an agent finds for a question, in what order and why.": "Co agent na dotaz najde, v jakém pořadí a proč.",
     "Question": "Dotaz",
     "as the agent": "jako agent",
     "Search": "Hledat",

@@ -201,8 +201,9 @@ def run_now(store, db_path: str, cfg: dict | None = None) -> dict:
     cfg = cfg or config(store)
     folder = (cfg.get("folder") or "").strip()
     if not folder:
-        return save(store, last_error="no destination folder is configured",
-                    last_detail="")
+        error = "no destination folder is configured"
+        save(store, last_error=error, last_detail="")
+        return {"ok": False, "error": error}
 
     # Read the token BEFORE the copy: anything written while it runs must count as
     # unbacked-up, or a record created mid-export would look covered by it.

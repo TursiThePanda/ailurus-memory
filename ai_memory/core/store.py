@@ -49,6 +49,11 @@ def rev(content: str | None) -> str:
     return hashlib.sha256((content or "").encode()).hexdigest()[:10]
 
 
+def lf(text: str) -> str:
+    """Line ends as every record holds them. A browser sends a form with CR LF."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def slugify(text: str) -> str:
     s = SLUG_RE.sub("-", text.strip().lower()).strip("-")
     return s or "memory"

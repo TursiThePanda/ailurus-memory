@@ -18,6 +18,13 @@ private repository; their entries are summaries of its history.
   search still goes on by words; the reason is now in the log (once), on the overview and the
   search page of the admin web, and `ai-memory-manage embed` tries the model and says whether it
   works. The search page ended in an error 500 in that case.
+- Saving a record in the admin web keeps its line ends. The browser sends CR LF and it was stored
+  like that, so `memory_edit` did not find text over several lines. It now finds it in records
+  saved by an older version too, and an edit stores them with plain line ends again. Saving
+  without a change makes no new version.
+- "Export now" without a folder says that no folder is set.
+- Error pages of the admin web that showed only a name in quotes say what is wrong, and each one
+  after an expired form has a link back.
 
 ## [1.13.0] — 2026-12-31
 

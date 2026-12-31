@@ -59,7 +59,7 @@ from ai_memory.features import usage
 from ai_memory.server import netconf
 from ai_memory.web.i18n import DEFAULT_LANG, LANGS, get_lang, set_lang, t
 from ai_memory.core import paths
-from ai_memory.core.store import PERMS, SecureStore, _safe, slugify
+from ai_memory.core.store import PERMS, SecureStore, _safe, lf, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -1189,7 +1189,7 @@ async def save_perms(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/agents")
 
     checked = set(form.getlist("perm"))
     current = {a["name"]: a.get("permissions", {}) for a in STORE.list_agents()}
@@ -1221,7 +1221,7 @@ async def create_agent(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/agents")
     name = (form.get("name") or "").strip()
     try:
         key = STORE.add_agent(name)
@@ -1239,10 +1239,12 @@ async def rotate_agent(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/agents")
     name = form.get("name", "")
     try:
         key = STORE.rotate_key(name)
+    except KeyError:  # deleted in another tab
+        return _err(t("No such agent."), "/agents")
     except Exception as e:
         return _err(str(e), "/agents")
     body = (f"<div class=card><h2>{esc(t('New key for'))} '{esc(name)}'</h2>"
@@ -1257,7 +1259,7 @@ async def delete_agent(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/agents")
     name = form.get("name", "")
     STORE.remove_agent(name)
     ai_instructions.forget_agent(STORE, name)
@@ -1269,9 +1271,11 @@ async def set_perm(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/agents")
     try:
         STORE.set_permission(form.get("name", ""), form.get("namespace", ""), form.get("perm", ""))
+    except KeyError:
+        return _err(t("No such agent."), "/agents")
     except Exception as e:
         return _err(str(e), "/agents")
     return RedirectResponse("/agents", 303)
@@ -1301,7 +1305,7 @@ async def passphrase(request: Request):
         return layout(t("Password change"), _pw_form(request))
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/passphrase")
     cur, new, conf = form.get("current", ""), form.get("new", ""), form.get("confirm", "")
     if not STORE.verify_master(cur):
         return layout(t("Password change"), _pw_form(request, t("Current password does not match.")))
@@ -1725,7 +1729,7 @@ async def rename_tag(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/tags")
     old, new = form.get("old", "").strip(), form.get("new", "").strip()
     if not old or not new:
         return _err(t("Both the old and the new tag name are required."), "/tags")
@@ -1741,7 +1745,7 @@ async def delete_tag(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/tags")
     try:
         STORE.delete_tag(form.get("tag", ""))
     except Exception as e:
@@ -2507,18 +2511,24 @@ async def memory_save(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/memories")
     ns, name = form.get("ns", ""), form.get("name", "")
     tags = [x.strip() for x in form.get("tags", "").split(",") if x.strip()]
     mode = form.get("mode", "inherit")
     share = None if mode == "inherit" else form.getlist("share")
+    content = form.get("content")
+    content = None if content is None else lf(content)
+    new = {"description": form.get("description"), "type": form.get("type") or None,
+           "tags": tags, "content": content}
+    old = {**(STORE.peek(ns, name) or {}), **(STORE.text(ns, name) or {})}
+    if old and old["share"] == share and all(v is None or v == old[k] for k, v in new.items()):
+        # saved without a change: no new version, and `verified` still holds
+        return RedirectResponse(f"/memory?{_qs(ns=ns, name=name)}&saved=1", 303)
     try:
         # _trusted: this is the user, so the tag-approval rule and the share guard
         # that apply to agents do not apply here
         STORE.update(namespace=ns, name=name, agent="user", _trusted=True,
-                     description=form.get("description"), type=form.get("type") or None,
-                     tags=tags, content=form.get("content"),
-                     share=share, _set_share=True)
+                     share=share, _set_share=True, **new)
     except Exception as e:
         return _err(str(e), "/memories")
     return RedirectResponse(f"/memory?{_qs(ns=ns, name=name)}&saved=1", 303)
@@ -2891,7 +2901,7 @@ def _settings_response(request: Request, modal: str = "") -> HTMLResponse:
 
     status = ""
     if cfg.get("last_error"):
-        status = f"<p class=danger>{esc(t('Last export failed'))}: {esc(cfg['last_error'])}</p>"
+        status = f"<p class=danger>{esc(t('Last export failed'))}: {esc(t(cfg['last_error']))}</p>"
     elif cfg.get("last_run"):
         status = (f"<p class=ok>{esc(t('Last export'))}: {esc(local_time(cfg['last_run'], seconds=True))}"
                   f" &mdash; {esc(cfg.get('last_detail', ''))}</p>")
@@ -3246,7 +3256,7 @@ async def save_export(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings")
     try:
         hours = max(1, int(form.get("interval_hours") or 24))
         keep = max(1, int(form.get("keep") or 14))
@@ -3265,10 +3275,10 @@ async def run_export(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings")
     res = await run_in_threadpool(export.run_now, STORE, DB)
     if not res.get("ok"):
-        return _err(res.get("error") or t("The export failed."), "/settings")
+        return _err(t(res["error"]) if res.get("error") else t("The export failed."), "/settings")
     return RedirectResponse("/settings", 303)
 
 
@@ -3297,7 +3307,7 @@ async def remember_passphrase(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings")
     pw = form.get("passphrase") or ""
     # Re-authenticate: this weakens the security of the machine, so it is not something
     # a logged-in session should be able to do without proving the passphrase again.
@@ -3382,7 +3392,7 @@ async def save_network(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings#network")
     try:
         port = int(form.get("port") or 0)
         if not 1 <= port <= 65535:
@@ -3408,7 +3418,7 @@ async def save_tls(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings")
     mode = form.get("tls")
     if mode not in netconf.TLS_MODES:
         return _err(t("Unknown TLS mode."), "/settings")
@@ -3432,7 +3442,7 @@ async def generate_tls(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings")
     from ai_memory.server import tls
     await run_in_threadpool(tls.generate_self_signed, _cert_names())
     return RedirectResponse("/settings", 303)
@@ -3443,12 +3453,14 @@ async def upload_tls(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings")
     from ai_memory.server import tls
     try:
         tls.install_custom(await form["cert"].read(), await form["key"].read())
-    except (ValueError, KeyError, AttributeError) as e:
-        return _err(str(e) or t("Both files are needed."), "/settings")
+    except (KeyError, AttributeError):  # a field that is missing or is not a file
+        return _err(t("Both files are needed."), "/settings")
+    except ValueError as e:
+        return _err(str(e), "/settings")
     netconf.save(STORE, tls="custom")
     return RedirectResponse("/settings", 303)
 
@@ -3468,7 +3480,7 @@ async def forget_passphrase(request: Request):
         return RedirectResponse("/login", 303)
     form = await request.form()
     if not await check_csrf(request, form):
-        return _err(t("CSRF token mismatch."))
+        return _err(t("CSRF token mismatch."), "/settings")
     keystore.forget()
     return RedirectResponse("/settings", 303)
 

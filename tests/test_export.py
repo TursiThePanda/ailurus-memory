@@ -48,6 +48,13 @@ def main():
         row = s.db.execute("SELECT ct FROM settings WHERE k='export'").fetchone()
         check("settings are stored encrypted", str(dest).encode() not in row[0])
 
+        # ---- no folder: the caller is told why -----------------------------------
+        r = export.run_now(s, str(db), {**export.config(s), "folder": " "})
+        check("an export without a folder says so",
+              r == {"ok": False, "error": "no destination folder is configured"})
+        check("...and the settings page can show it too",
+              export.config(s)["last_error"] == r["error"])
+
         # ---- an export happens, and is still ciphertext --------------------------
         res = export.run_now(s, str(db))
         check("export succeeds", res.get("ok"))

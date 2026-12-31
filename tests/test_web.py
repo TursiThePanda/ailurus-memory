@@ -299,6 +299,59 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert r.status_code == 303, r.status_code
     assert s.read("shared", "seed")["share"] is None, "the restriction was not lifted"
 
+    # A browser sends a form with CR LF. Stored like that, an agent's memory_edit over two
+    # lines found nothing and `rev` moved although nobody changed a word.
+    from ai_memory.core.store import rev
+    from ai_memory.server import server
+    s.write(content="one\ntwo\nthree", description="lines", agent="claude",
+            namespace="shared", name="lines")
+    s.mark_verified("shared", "lines", agent="claude")
+    save = lambda text, desc="lines": c.post("/memory/save", follow_redirects=False, data={  # noqa: E731
+        "csrf": csrf_of(c.get("/memory", params={"ns": "shared", "name": "lines"}).text),
+        "ns": "shared", "name": "lines", "description": desc, "type": "note", "tags": "",
+        "content": text, "mode": "inherit"})
+    before, versions = s.read("shared", "lines"), len(s.history("shared", "lines"))
+    assert save("one\r\ntwo\r\nthree").status_code == 303
+    now = s.read("shared", "lines")
+    assert now["content"] == "one\ntwo\nthree" and rev(now["content"]) == rev(before["content"])
+    assert now["verified"] and len(s.history("shared", "lines")) == versions, \
+        "saving without a change must not make a version"
+    assert save("one\r\ntwo\r\nfour").status_code == 303
+    assert s.read("shared", "lines")["content"] == "one\ntwo\nfour"
+    assert save("one\r\ntwo\r\nfour", "only the description").status_code == 303
+    assert s.read("shared", "lines")["description"] == "only the description"
+    # a record that an older version stored with CR LF
+    s.update(namespace="shared", name="lines", agent="user", _trusted=True,
+             content="one\r\ntwo\r\nfour")
+    was, server.STORE = server.STORE, s
+    r = server.memory_edit("shared", "lines", "one\ntwo", "1\n2")
+    server.STORE = was
+    assert r["changed"] and s.read("shared", "lines")["content"] == "1\n2\nfour", r
+    s.delete("shared", "lines", agent="user", _trusted=True)
+    print("line ends of a form OK")
+
+    # error pages say what is wrong and lead back
+    tok = csrf_of(c.get("/agents").text)
+    for url, data, text, link in (
+            ("/agents/rotate", {"name": "nobody"}, "No such agent.", "/agents"),
+            ("/agents/perm", {"name": "nobody", "namespace": "shared", "perm": "r"},
+             "No such agent.", "/agents"),
+            ("/settings/tls/upload", {}, "Both files are needed.", "/settings"),
+            ("/settings/tls/upload", {"cert": "", "key": ""}, "Both files are needed.", "/settings"),
+            ("/settings/export/run", {}, "no destination folder is configured", "/settings")):
+        page = c.post(url, data={"csrf": tok, **data}).text
+        assert text in page and f"<a href='{link}'>back</a>" in page, (url, page[-400:])
+    refused = 0
+    for route in webapp.routes:
+        if "POST" in (getattr(route, "methods", None) or ()) and "{" not in route.path \
+                and route.path not in ("/login", "/logout"):
+            page = c.post(route.path, data={"csrf": "wrong"}, follow_redirects=False).text
+            if "CSRF token mismatch." in page and not page.startswith("{"):
+                refused += 1
+                assert ">back</a>" in page, f"no way back: {route.path}"
+    assert refused > 25, refused
+    print("error pages OK")
+
     # saving without a CSRF token must not go through
     r = c.post("/memory/save", data={
         "ns": "shared", "name": "seed", "description": "hacked",
