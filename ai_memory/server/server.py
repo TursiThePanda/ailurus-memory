@@ -72,24 +72,13 @@ INDEX_COUNTS_MAX_CHARS = 240   # the one index line that must survive a client's
 # streamable_http_app() under our own uvicorn (see main()), which carries them.
 from ai_memory.core.version import __version__
 
-class _Server(MCPServer):
-    async def list_tools(self):
-        return [t for t in await super().list_tools() if t.name not in LEGACY]
+mcp = MCPServer("ai-memory", version=__version__, instructions=INSTRUCTIONS,
+                **skill.extensions())
 
 
-mcp = _Server("ai-memory", version=__version__, instructions=INSTRUCTIONS,
-              **skill.extensions())
-
-
-# memory_attachment_get writes a file and memory_lint can record a decision: not here
+# memory_attachments writes a file and memory_lint can record a decision: not here
 READ_ONLY = {"memory_read", "memory_list", "memory_search", "memory_tags",
              "memory_history", "memory_audit", "get_backlinks", "get_graph_neighborhood"}
-
-# Tools that became a parameter of another one in 1.12: agents hardly ever called them, and
-# every tool costs room in every session. They still answer for clients and scripts that
-# have the name written down, but are not offered any more. To be removed in 1.13.
-LEGACY = {"memory_verify", "memory_semantic_search", "memory_similar", "memory_overlaps",
-          "memory_attach", "memory_attachment_get", "memory_detach"}
 
 
 def tool(fn):
@@ -421,7 +410,7 @@ def _enforce(namespace: str, need: str) -> None:
 
 
 # How alike two records have to look before a write says something. Same value as
-# memory_overlaps, and for the same reason: the one genuine duplicate in the real
+# _overlaps, and for the same reason: the one genuine duplicate in the real
 # store scored 0.698, so anything stricter would have stayed silent exactly when it
 # mattered. Being a little chatty is the right failure here — the warning costs a
 # line of output, the duplicate costs a fork in what the memory believes.
@@ -433,7 +422,7 @@ def _reindex(namespace: str, name: str, description: str, content: str) -> list[
 
     Indexing on write is what keeps the semantic layer honest: before this, vectors
     were only built by a manual `ai-memory-manage embed --index`, so a record written today
-    was invisible to memory_similar until someone remembered to run the pass — and
+    was invisible to _similar until someone remembered to run the pass — and
     the duplicate check below would have been comparing against a stale picture of
     the store.
 
@@ -615,13 +604,6 @@ def _verify(namespace: str, name: str) -> dict:
 
 
 @tool
-def memory_verify(namespace: str, name: str) -> dict:
-    """Now memory_update(verified=true)."""
-    _enforce(namespace, "w")
-    return _verify(namespace, name)
-
-
-@tool
 def memory_edit(namespace: str, name: str, find: str, replace: str,
                 expect: int = 1, note: str | None = None, verified: bool = False) -> dict:
     """Replace exact text inside a record without reading or sending all of it: a renamed
@@ -694,12 +676,12 @@ ATTACHMENT_OUT = str(paths.attachments_dir())
 # These copies are decrypted, so they are for this account only and do not stay: a day is
 # long enough for an agent to open one, and it can always ask for it again.
 ATTACHMENT_COPY_SECONDS = 24 * 3600
-_COPY_NAME = re.compile(r"[0-9a-f]{16}-.+", re.DOTALL)  # the names memory_attachment_get gives
+_COPY_NAME = re.compile(r"[0-9a-f]{16}-.+", re.DOTALL)  # the names _attachment_get gives
 
 
 def clean_attachment_copies() -> int:
     """Remove read-out copies older than a day; returns how many. Runs at start and
-    before each read-out. Only files named the way memory_attachment_get names them:
+    before each read-out. Only files named the way _attachment_get names them:
     the folder can be set by the user, so anything else in it is not ours to delete."""
     removed = 0
     try:
@@ -762,10 +744,8 @@ def _source_path(file_path: str) -> str:
     return path
 
 
-@tool
-def memory_attach(namespace: str, name: str, file_path: str,
+def _attach(namespace: str, name: str, file_path: str,
                   description: str = "") -> dict:
-    """Now memory_attachments(add=...)."""
     _enforce(namespace, "w")
     path = _source_path(file_path)
     if not os.path.isfile(path):
@@ -801,19 +781,17 @@ def memory_attachments(namespace: str, name: str, add: str | None = None,
     if sum(v is not None for v in (add, get, remove)) > 1:
         raise ValueError("`add`, `get` and `remove` are one at a time")
     if add is not None:
-        return [memory_attach(namespace, name, add, description)]
+        return [_attach(namespace, name, add, description)]
     if get is not None:
-        return [memory_attachment_get(namespace, name, get, save_to)]
+        return [_attachment_get(namespace, name, get, save_to)]
     if remove is not None:
-        return [memory_detach(namespace, name, remove)]
+        return [_detach(namespace, name, remove)]
     _enforce(namespace, "r")
     return STORE.attachments(namespace, name, agent=_viewer())
 
 
-@tool
-def memory_attachment_get(namespace: str, name: str, attachment_id: str,
+def _attachment_get(namespace: str, name: str, attachment_id: str,
                           save_to: str | None = None) -> dict:
-    """Now memory_attachments(get=...)."""
     _enforce(namespace, "r")
     if save_to and _elsewhere():
         raise ValueError("save_to is a path on the memory's server, so it can only be used "
@@ -833,9 +811,7 @@ def memory_attachment_get(namespace: str, name: str, attachment_id: str,
     return {**meta, "path": target}
 
 
-@tool
-def memory_detach(namespace: str, name: str, attachment_id: str) -> dict:
-    """Now memory_attachments(remove=...)."""
+def _detach(namespace: str, name: str, attachment_id: str) -> dict:
     _enforce(namespace, "w")
     return STORE.detach(namespace, name, attachment_id, agent=_agent())
 
@@ -896,7 +872,7 @@ def memory_search(query: str = "", namespaces: list[str] | None = None, limit: i
         ns, _, name = like.partition("/")
         if not name:
             raise ValueError("`like` is a record as namespace/name")
-        found = memory_similar(ns, name, limit=limit)
+        found = _similar(ns, name, limit=limit)
         if "similar" not in found:
             raise ValueError(f"{found['unavailable']}. {found.get('fix', '')}".strip())
         return [h for h in found["similar"]
@@ -1035,7 +1011,7 @@ def memory_lint(severity: str | None = None, limit: int = 100,
     if resolved is not None:
         out["resolve"] = resolved
     if overlaps:
-        found = memory_overlaps()
+        found = _overlaps()
         out["overlaps"] = found.get("pairs", found)
     return out
 
@@ -1058,10 +1034,8 @@ def _semantic_or_hint(fn, *args, **kwargs):
         return {"unavailable": str(e)}
 
 
-@tool
-def memory_similar(namespace: str, name: str, limit: int = 5,
+def _similar(namespace: str, name: str, limit: int = 5,
                    threshold: float = 0.4) -> dict:
-    """Now memory_search(like="namespace/name")."""
     _enforce(namespace, "r")
     from ai_memory.features import semantic
     return _semantic_or_hint(
@@ -1070,23 +1044,7 @@ def memory_similar(namespace: str, name: str, limit: int = 5,
             readable=_can_read)})
 
 
-@tool
-def memory_semantic_search(query: str, limit: int = 10, threshold: float = 0.25,
-                           excerpt: int = 160) -> dict:
-    """Now part of memory_search."""
-    from ai_memory.features import semantic
-    hits = _semantic_or_hint(
-        lambda: semantic.search(STORE, query, limit=limit, threshold=threshold,
-                                agent=_viewer(), readable=_can_read,
-                                excerpt=max(0, min(excerpt, MAX_EXCERPT))))
-    if isinstance(hits, dict):
-        return hits
-    return _with_due({"hits": hits})
-
-
-@tool
-def memory_overlaps(threshold: float = 0.65, limit: int = 20) -> dict:
-    """Now memory_lint(overlaps=true)."""
+def _overlaps(threshold: float = 0.65, limit: int = 20) -> dict:
     from ai_memory.features import semantic
     pairs = _semantic_or_hint(
         lambda: semantic.overlaps(STORE, threshold=threshold, limit=limit,

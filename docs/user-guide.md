@@ -308,7 +308,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 | `memory_lint` | Hygiene check over the memory: broken [[links]], records still marked as unfinished, untagged records, empty or duplicated descriptions. Each finding has an `id` and a `fix`; `resolve=[{id, outcome}]` records a decision so the item is not raised again (see *Memory upkeep*). |
 
 ### Tools that were merged in 1.12
-Agents hardly ever called these, and every tool costs room in every session. They are no longer offered, but still answer for scripts that call them by name. They will be removed in 1.13.
+Agents hardly ever called these, and every tool costs room in every session. Since 1.13 the old names no longer answer. A script that calls one needs the new form:
 
 | old | now |
 |---|---|
@@ -320,7 +320,7 @@ Agents hardly ever called these, and every tool costs room in every session. The
 | `memory_attachment_get` | `memory_attachments(get="id")` |
 | `memory_detach` | `memory_attachments(remove="id")` |
 
-A client that only calls tools from the list it was given needs a new session after the update.
+A session that was open during the update still has the old list; start a new one.
 
 ### What a reply points out
 Agents rarely call a tool that only tidies up, so the server says these things in the reply to a call they make anyway:

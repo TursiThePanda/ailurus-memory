@@ -830,8 +830,7 @@ async def usage_page(request: Request):
     weeks = int(q["weeks"]) if q.get("weeks") in map(str, USAGE_WEEKS) else 4
     data = await run_in_threadpool(usage.report, STORE, weeks, q.get("agent") or None)
     tools = data["tools"]
-    offered = [x.name for x in server.mcp._tool_manager.list_tools()
-               if x.name not in server.LEGACY]
+    offered = [x.name for x in server.mcp._tool_manager.list_tools()]
     total = sum(row["calls"] for row in tools.values())
     rows = ""
     for name in sorted({*offered, *tools}, key=lambda n: (-tools.get(n, {}).get("calls", 0), n)):

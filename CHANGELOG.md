@@ -6,6 +6,8 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+## [1.13.0] — 2026-12-31
+
 ### Added
 - **The server offers a skill, `memory-curation`:** how to write a record other agents can use.
   Clients that load skills over MCP, such as Claude Code, find it on their own; for the others it
@@ -14,6 +16,12 @@ private repository; their entries are summaries of its history.
 ### Changed
 - The `mcp` library must be 2.4 or newer. With an older one the server still starts and offers
   no skill.
+
+### Removed
+- The seven tool names merged into other tools in 1.12 (`memory_verify`,
+  `memory_semantic_search`, `memory_similar`, `memory_overlaps`, `memory_attach`,
+  `memory_attachment_get`, `memory_detach`) no longer answer. The user guide has a table of
+  what replaces them. Start a new session of your agent after the update.
 
 ### Fixed
 - **Search finds the answer in very long records again.** 1.12.0 scored a record as a whole, so

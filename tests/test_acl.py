@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         # attachments: from another machine only the inbox, and no choice of target
         out = server.ATTACHMENT_OUT = os.path.join(tmp, "att")
         try:
-            server.memory_attach("notes", "j", "nothing.txt")
+            server._attach("notes", "j", "nothing.txt")
         except ValueError:
             pass
         assert os.path.isdir(server._inbox()), "the folder named in the error must exist"
@@ -123,23 +123,23 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             pass  # Windows without the right to make links
         for path in paths:
             try:
-                server.memory_attach("notes", "j", path)
+                server._attach("notes", "j", path)
                 raise SystemExit(f"attached from outside the inbox: {path}")
             except ValueError:
                 pass
-        meta = server.memory_attach("notes", "j", "ok.txt")
+        meta = server._attach("notes", "j", "ok.txt")
         try:
-            server.memory_attachment_get("notes", "j", meta["id"], save_to=victim)
+            server._attachment_get("notes", "j", meta["id"], save_to=victim)
             raise SystemExit("save_to was accepted from another machine")
         except ValueError:
             pass
         assert open(victim).read() == "untouched"
-        got = server.memory_attachment_get("notes", "j", meta["id"])["path"]
+        got = server._attachment_get("notes", "j", meta["id"])["path"]
         assert os.path.dirname(got) == out and open(got).read() == "fine"
         here = server.from_this_machine.set(True)
         try:
-            server.memory_attach("notes", "j", key)
-            server.memory_attachment_get("notes", "j", meta["id"], save_to=victim)
+            server._attach("notes", "j", key)
+            server._attachment_get("notes", "j", meta["id"], save_to=victim)
         finally:
             server.from_this_machine.reset(here)
         assert open(victim).read() == "fine", "on the same machine nothing changes"
@@ -164,7 +164,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             for ns, name in (("notes", "j"), ("work", "rec")):
                 s.set_vector(ns, name, [1.0, 0.0], "fp",
                              model=embed.MODEL_ID)
-            for out in (server.memory_similar("notes", "j"), server.memory_overlaps()):
+            for out in (server._similar("notes", "j"), server._overlaps()):
                 assert "work" not in str(out) and not out.get("error"), out
         finally:
             embed.is_ready = real

@@ -121,9 +121,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
               and "overlaps" not in server.memory_lint())
 
         offered = {t.name for t in asyncio.run(server.mcp.list_tools())}
-        known = {t.name for t in server.mcp._tool_manager.list_tools()}
-        check("merged tools are not offered", not offered & server.LEGACY)
-        check("but still answer", known == offered | server.LEGACY)
+        gone = {"memory_verify", "memory_semantic_search", "memory_similar", "memory_overlaps",
+                "memory_attach", "memory_attachment_get", "memory_detach"}
+        check("16 tools, and the merged ones are gone", len(offered) == 16 and not offered & gone,
+              offered)
 
         # --- list ---
         check("a short list has descriptions", "description" in server.memory_list()[0])

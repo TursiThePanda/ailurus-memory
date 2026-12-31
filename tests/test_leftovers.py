@@ -36,14 +36,14 @@ def attachment_copies(tmp):
         put(s, "shared", "r", "text")
         ids = [s.attach("shared", "r", data=b"secret " + n, filename="f.txt", agent="user",
                         mime="text/plain", description="")["id"] for n in (b"1", b"2")]
-        copy = server.memory_attachment_get("shared", "r", ids[0])["path"]
+        copy = server._attachment_get("shared", "r", ids[0])["path"]
         check("the copy has the content", Path(copy).read_bytes() == b"secret 1")
         if os.name == "posix":
             mode = lambda p: stat.S_IMODE(os.stat(p).st_mode)
             check("only this account can read the copy", mode(copy) == 0o600)
             check("...and list the folder", mode(out) == 0o700)
             os.chmod(copy, 0o644)
-            server.memory_attachment_get("shared", "r", ids[0])
+            server._attachment_get("shared", "r", ids[0])
             check("a copy from an older version loses its open permissions",
                   mode(copy) == 0o600)
 
@@ -55,14 +55,14 @@ def attachment_copies(tmp):
         old = time.time() - server.ATTACHMENT_COPY_SECONDS - 60
         for path in (copy, own, inbox):
             os.utime(path, (old, old))
-        fresh = server.memory_attachment_get("shared", "r", ids[1])["path"]
+        fresh = server._attachment_get("shared", "r", ids[1])["path"]
         check("a copy older than a day is removed", not os.path.exists(copy))
         check("files that are not copies stay", os.path.exists(own) and os.path.exists(inbox))
         server.clean_attachment_copies()
         check("a fresh copy stays", os.path.exists(fresh))
 
         chosen = os.path.join(tmp, "chosen", "f.txt")
-        server.memory_attachment_get("shared", "r", ids[1], save_to=chosen)
+        server._attachment_get("shared", "r", ids[1], save_to=chosen)
         check("save_to still writes where the agent asked",
               Path(chosen).read_bytes() == b"secret 2")
         server.ATTACHMENT_OUT = os.path.join(tmp, "missing")
