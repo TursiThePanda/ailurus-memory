@@ -574,6 +574,7 @@ CS = {
     "all records": "všechny záznamy",
     "The meaning model is not installed, so only words are searched.": "Model pro hledání podle významu není nainstalovaný, hledá se jen podle slov.",
     "What an agent finds for a question, in what order and why.": "Co agent na dotaz najde, v jakém pořadí a proč.",
+    "Search by meaning does not work, so only words are searched.": "Hledání podle významu nefunguje, hledá se jen podle slov.",
     "Question": "Dotaz",
     "as the agent": "jako agent",
     "Search": "Hledat",

@@ -159,6 +159,12 @@ def main():
             for f, present in st["model_files"].items():
                 print(f"  {f}: {'present' if present else 'MISSING'}")
             print(f"dependencies installed: {st['dependencies_installed']}")
+            if st["ready"]:  # the files being there does not mean that they load
+                try:
+                    embed_mod.embed(["test"])
+                    print("model works: True")
+                except Exception as e:
+                    print(f"model works: False ({type(e).__name__}: {e})")
             print(f"vectors: {have}/{total} records indexed")
             stale = semantic.stale_count(s.vectors())
             if stale:

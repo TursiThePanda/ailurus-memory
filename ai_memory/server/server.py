@@ -865,7 +865,7 @@ def memory_search(query: str = "", namespaces: list[str] | None = None, limit: i
 
     `like="namespace/name"` instead of a query: the records most similar to that one, by
     meaning. Around 0.4 is related; above 0.75 the two are often one subject."""
-    from ai_memory.features import semantic
+    from ai_memory.features import embed, semantic
     if like is not None:
         if query.strip():
             raise ValueError("give `query` or `like`, not both")
@@ -883,7 +883,8 @@ def memory_search(query: str = "", namespaces: list[str] | None = None, limit: i
               readable=_can_read, excerpt=max(0, min(excerpt, MAX_EXCERPT)))
     try:
         return semantic.joined(STORE, query, **kw)
-    except Exception:  # a broken model must not take the word search with it
+    except Exception as e:  # nothing about meaning may take the word search with it
+        embed.report(e)
         return STORE.search(query, **kw)
 
 

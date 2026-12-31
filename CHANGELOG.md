@@ -14,6 +14,10 @@ private repository; their entries are summaries of its history.
   pip). It installed `tokenizers` 1.0, which has another interface, and search went by words only
   without saying so. The version is now held below 1.0. To repair an existing installation:
   `pip install 'tokenizers<1'`. The container is not affected.
+- A model for search by meaning that is installed but does not work is no longer silent. The
+  search still goes on by words; the reason is now in the log (once), on the overview and the
+  search page of the admin web, and `ai-memory-manage embed` tries the model and says whether it
+  works. The search page ended in an error 500 in that case.
 
 ## [1.13.0] — 2026-12-31
 

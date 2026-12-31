@@ -602,7 +602,7 @@ pip install -e '.[semantic]'
 ai-memory-manage embed --setup     # downloads the model — the ONLY command here that uses the network
 ai-memory-manage embed --index     # embed new and changed records
 ai-memory-manage embed --overlaps  # records that cover the same ground (default threshold 0.65)
-ai-memory-manage embed             # status: model present? how much is indexed?
+ai-memory-manage embed             # status: model present, and does it work? how much is indexed?
 ```
 
 The download is a deliberate, user-run step. **Nothing else in this project opens an outbound connection, except the update check if you turn it on** (see *Update check*) — the server only listens on `127.0.0.1`, and with the model absent the semantic tools return an instruction instead of failing, while everything else keeps working.

@@ -208,16 +208,20 @@ class Worker:
 
     def _loop(self) -> None:
         import time
+        said = ""
         while True:
             self.store.changed.wait()
             time.sleep(self.SETTLE_SECONDS)
             self.store.changed.clear()
             try:
                 reindex(self.store)
+                said = ""
             except Exception as e:  # must never take the server down
                 if self.store.closed:
                     return
-                print(f"[ai-memory] renewing the search vectors failed: {e}", flush=True)
+                if str(e) != said:  # it tries again every minute
+                    said = str(e)
+                    print(f"[ai-memory] renewing the search vectors failed: {e}", flush=True)
                 time.sleep(60)
                 self.store.changed.set()
 
@@ -354,21 +358,27 @@ def joined(store, query: str, *, limit: int = 10, namespaces: list[str] | None =
     the scores of the two have nothing in common. `found_by` says which one found it.
     Only the first `places` hits get an excerpt: it makes a hit half as long again, and
     the lower ones are rarely the answer.
-    Words only when the model is missing, when the query is a single word, or when it
-    holds an exact string (an address, a path, an entity id): meaning adds only noise there.
+    Words only when the model is missing or broken (embed.last_error), when the query is a
+    single word, or when it holds an exact string (an address, a path, an entity id): meaning
+    adds only noise there.
     """
     kw = dict(namespaces=namespaces, type=type, tags=tags, agent=agent, readable=readable)
-    if len(words.terms_of(query)) < 2 or words.has_exact(query) or not embed.is_ready():
+    depth = max(JOIN_DEPTH, limit)
+    ranked = None
+    if len(words.terms_of(query)) >= 2 and not words.has_exact(query) and embed.is_ready():
+        known = store.matching(**kw)
+        try:
+            ranked = _ranked(store, query, depth, JOIN_THRESHOLD, agent, readable, known.keys())
+        except Exception as e:  # a broken model must not take the word search with it
+            embed.report(e)
+    if ranked is None:
         out = [{**h, "found_by": "words"} for h in store.search(query, limit=limit, **kw)]
         for h in out[:places] if excerpt else ():
             match = store.excerpt(h["namespace"], h["name"], query, excerpt)
             if match:
                 h["match"] = match
         return out
-    depth = max(JOIN_DEPTH, limit)
-    known = store.matching(**kw)
     by_words = store.search(query, limit=depth, **kw)
-    ranked = _ranked(store, query, depth, JOIN_THRESHOLD, agent, readable, known.keys())
     # A question in another language than the records matches only words that happen to look
     # the same, so the word search gets as much say as there are words it knows. A record
     # that holds a rare word of the question gets more, whatever language the rest is in.

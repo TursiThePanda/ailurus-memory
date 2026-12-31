@@ -572,6 +572,17 @@ def backup_banner() -> str:
             f"</strong> {esc(detail)} <a href='/settings'>{esc(t('Settings'))}</a></p>")
 
 
+def search_banner() -> str:
+    """The meaning model is installed but does not work. The search goes on by words and
+    looks healthy, so this has to be said."""
+    from ai_memory.features import embed
+    if not embed.last_error():
+        return ""
+    return (f"<p class=banner><strong>"
+            f"{esc(t('Search by meaning does not work, so only words are searched.'))}</strong> "
+            f"<code>{esc(embed.last_error())}</code></p>")
+
+
 def update_banner() -> str:
     """A newer release, if the owner turned the update check on. Silent otherwise, and
     never allowed to break the page it sits on."""
@@ -761,7 +772,7 @@ async def dashboard(request: Request):
             f"<th>{esc(t('who'))}</th><th>{esc(t('why'))}</th></tr></thead><tbody>"
             + (recent or f"<tr><td colspan=5>{esc(t('(empty so far)'))}</td></tr>")
             + "</tbody></table></div>")
-    return layout(t("Overview"), body, banner=backup_banner())
+    return layout(t("Overview"), body, banner=backup_banner() + search_banner())
 
 
 def _record_link_if_live(h: dict, records: list[dict]) -> str:
@@ -1026,6 +1037,8 @@ async def search_page(request: Request):
         f"<option{' selected' if n == who else ''}>{esc(n)}</option>" for n in names)
     missing = "" if embed.is_ready() else (
         f"<p class=muted>{esc(t('The meaning model is not installed, so only words are searched.'))}</p>")
+    if embed.last_error():
+        missing = search_banner()
     body = (f"<h2>{esc(t('Try a search'))}</h2>"
             f"<p class=muted>{esc(t('What an agent finds for a question, in what order and why.'))}</p>"
             f"<form method=get action='/search' class=filters>"

@@ -551,6 +551,7 @@ TEXTS = {
     "all records": "todos los registros",
     "The meaning model is not installed, so only words are searched.": "El modelo de significado no está instalado, así que solo se buscan palabras.",
     "What an agent finds for a question, in what order and why.": "Qué encuentra un agente para una pregunta, en qué orden y por qué.",
+    "Search by meaning does not work, so only words are searched.": "La búsqueda por significado no funciona, así que solo se buscan palabras.",
     "Question": "Pregunta",
     "as the agent": "como el agente",
     "Search": "Buscar",

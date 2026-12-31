@@ -552,6 +552,7 @@ TEXTS = {
     "all records": "tous les enregistrements",
     "The meaning model is not installed, so only words are searched.": "Le modèle de sens est absent, la recherche porte donc uniquement sur les mots.",
     "What an agent finds for a question, in what order and why.": "Ce qu’un agent trouve pour une question, dans quel ordre et pourquoi.",
+    "Search by meaning does not work, so only words are searched.": "La recherche par le sens ne fonctionne pas, elle porte donc uniquement sur les mots.",
     "Question": "Question",
     "as the agent": "en tant qu’agent",
     "Search": "Rechercher",

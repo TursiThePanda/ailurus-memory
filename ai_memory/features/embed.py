@@ -24,6 +24,7 @@ install never pays for them.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from ai_memory.core import paths
@@ -69,6 +70,8 @@ MAX_TOKENS = 256
 
 _session = None
 _tokenizer = None
+_last_error = ""            # why the model did not work the last time, "" when it did
+_reported: set[str] = set()  # reasons already in the log
 
 
 class EmbeddingUnavailable(RuntimeError):
@@ -76,28 +79,48 @@ class EmbeddingUnavailable(RuntimeError):
     expected to degrade — never to fail the whole operation."""
 
 
+def _deps() -> bool:
+    global _last_error
+    try:
+        import numpy, onnxruntime, tokenizers  # noqa: F401
+    except ModuleNotFoundError:
+        return False
+    except Exception as e:  # installed, but broken
+        _last_error = report(e)
+        return False
+    return True
+
+
 def is_ready() -> bool:
     """Whether embedding can run right now, without importing anything heavy."""
     if not all((MODEL_DIR / f).exists() for f in _FILES):
         return False
-    try:
-        import numpy, onnxruntime, tokenizers  # noqa: F401
-    except ImportError:
-        return False
-    return True
+    return _deps()
+
+
+def last_error() -> str:
+    """Why the model did not work the last time it was used in this process, or ""."""
+    return _last_error
+
+
+def report(e: Exception) -> str:
+    """Say in the log why search by meaning does not work, each reason once. On stderr:
+    in stdio mode stdout belongs to the protocol."""
+    reason = f"{type(e).__name__}: {e}"
+    if reason not in _reported:
+        _reported.add(reason)
+        print(f"[ai-memory] search by meaning does not work, only words are searched: {reason}",
+              file=sys.stderr, flush=True)
+    return reason
 
 
 def status() -> dict:
     """A short, honest report of what is and is not available."""
     have_files = {f: (MODEL_DIR / f).exists() for f in _FILES}
-    try:
-        import numpy, onnxruntime, tokenizers  # noqa: F401
-        deps = True
-    except ImportError:
-        deps = False
+    deps = _deps()
     return {"ready": is_ready(), "model_dir": str(MODEL_DIR),
             "model_files": have_files, "dependencies_installed": deps,
-            "dimensions": DIM, "max_tokens": MAX_TOKENS}
+            "last_error": _last_error, "dimensions": DIM, "max_tokens": MAX_TOKENS}
 
 
 def _fetch(url: str, target, progress, timeout: int, attempts: int) -> None:
@@ -196,6 +219,20 @@ def _load():
 
 def embed(texts: list[str]):
     """Embed a batch, returning L2-normalised vectors (so a dot product is cosine)."""
+    global _last_error
+    try:
+        out = _embed(texts)
+    except EmbeddingUnavailable:
+        raise  # not installed is no fault
+    except Exception as e:
+        _last_error = report(e)
+        raise
+    if texts:  # an empty batch does not touch the model
+        _last_error = ""
+    return out
+
+
+def _embed(texts: list[str]):
     import numpy as np
 
     if not texts:
