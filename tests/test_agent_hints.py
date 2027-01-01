@@ -5,6 +5,9 @@ import os
 import sys
 import tempfile
 
+# The container sets these, and they decide whether an agent here may name files by path
+os.environ.pop("AI_MEMORY_HOST", None)
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ai_memory.core.store import SecureStore
 from ai_memory.features import links, usage

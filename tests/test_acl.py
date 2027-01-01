@@ -11,6 +11,9 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)
 import os
 import tempfile
 
+# The container sets these, and they decide whether an agent here may name files by path
+os.environ.pop("AI_MEMORY_HOST", None)
+
 from ai_memory.core.store import SecureStore, normalize_permissions
 
 VARIANTS = ["work", "Work", "WORK", " work ", "work!", "*work"]

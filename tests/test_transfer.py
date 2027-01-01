@@ -94,7 +94,8 @@ def names(s, name="rec"):
 
 
 def setup(s, **cfg):
-    netconf.save(s, **{"trusted_proxies": ["127.0.0.1/32"], "public_url": "", "link_any_ip": False,
+    netconf.save(s, **{"bind": netconf.LOCAL, "trusted_proxies": ["127.0.0.1/32"],
+                       "public_url": "", "link_any_ip": False,
                        "allowed_hosts": ["memory.example.org"], "local_paths": None, **cfg})
 
 
