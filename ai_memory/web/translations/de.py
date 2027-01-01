@@ -500,10 +500,10 @@ TEXTS = {
     "Only from these addresses is X-Forwarded-For believed -- set it to your reverse proxy, or every client looks like the proxy.":
         "Nur von diesen Adressen wird X-Forwarded-For akzeptiert -- tragen Sie hier Ihren Reverse-Proxy ein, sonst sieht jeder Client wie der Proxy aus.",
     "Public address": "Öffentliche Adresse",
-    "The address agents on other computers reach this memory at. An agent that adds a file gets a one-time link, and the link starts with it. Empty: the name the agent used.":
-        "Die Adresse, unter der Agenten auf anderen Computern diesen Speicher erreichen. Ein Agent, der eine Datei hinzufügt, bekommt einen einmaligen Link, und der beginnt mit ihr. Leer: der Name, den der Agent verwendet hat.",
-    "Accept an upload link from another IP address than the agent has":
-        "Einen Upload-Link auch von einer anderen IP-Adresse als der des Agenten annehmen",
+    "The address agents on other computers reach this memory at. An agent that adds or reads a file gets a one-time link, and the link starts with it. Empty: the name the agent used.":
+        "Die Adresse, unter der Agenten auf anderen Computern diesen Speicher erreichen. Ein Agent, der eine Datei hinzufügt oder liest, bekommt einen einmaligen Link, und der beginnt mit ihr. Leer: der Name, den der Agent verwendet hat.",
+    "Accept a one-time link from another IP address than the agent has":
+        "Einen einmaligen Link auch von einer anderen IP-Adresse als der des Agenten annehmen",
     "Only if the agent and the commands it runs reach this memory from different addresses. Whoever gets hold of an unused link could then send a file with it from anywhere.":
         "Nur wenn der Agent und die Befehle, die er ausführt, diesen Speicher von verschiedenen Adressen aus erreichen. Wer an einen unbenutzten Link kommt, könnte damit dann von überall eine Datei senden.",
     "Agents on this machine may name files by path": "Agenten auf diesem Computer dürfen Dateien per Pfad angeben",

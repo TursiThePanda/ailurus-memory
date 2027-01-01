@@ -6,6 +6,16 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Added
+- An agent on another computer can read any attachment: for a picture, a PDF or a text over
+  100,000 characters `get` answers with a one-time link and the command that fetches the file.
+  The link is valid for 10 minutes, for that one attachment, and from the agent's own address;
+  the right to read is checked again when it is used.
+
+### Changed
+- The switch in Settings, Network and access that accepts an upload link from another IP address
+  applies to the links for reading too. If you turned it on, look whether you still want it.
+
 ## [1.14.0] — 2027-01-01
 
 ### Security

@@ -296,6 +296,128 @@ def rights(s, a, key):
     check("nothing of all that was attached", len(names(s)) == count, names(s))
 
 
+PICTURE = b"\x89PNG\r\n\x1a\n\x00\xff"
+
+
+def put(s, data, name="rec", filename="photo.png", mime="image/png", ns="shared"):
+    return s.attach(ns, name, data=data, filename=filename, agent="user", mime=mime, description="")["id"]
+
+
+def fetch(url, ip=LAPTOP, method="GET"):
+    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20)
+    try:
+        c.request(method, url, headers={"Host": "memory.example.org", "X-Forwarded-For": ip})
+        r = c.getresponse()
+        return r.status, r.read(), {k.lower(): v for k, v in r.getheaders()}
+    finally:
+        c.close()
+
+
+def until(what, seconds=10):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        time.sleep(0.05)
+    return what()
+
+
+def reading(s, a):
+    """The other direction: a file that is not text, by a link that hands it out once."""
+    def link(att, **args):
+        out, err = a.files(get=att, **args)
+        assert out, err
+        return out["url"].split("example.org", 1)[1]
+    att = put(s, PICTURE, filename='$(id)";rm -rf ~.png')
+    out, _ = a.files(get=att)
+    check("read: no file name in the command",
+          "id" not in out["command"].replace(out["url"], "") and "rm" not in out["command"])
+    check("read: no key in the answer", a.h["Authorization"][7:] not in json.dumps(out))
+    url, count = out["url"].split("example.org", 1)[1], len(names(s))
+    check("read: nothing can be sent to it", request("PUT", url, b"x")[0] == 404 and len(names(s)) == count)
+    for m in ("HEAD", "POST", "DELETE"):
+        code = fetch(url, method=m)[0]
+        check(f"read: {m} does nothing", code in (404, 405), code)
+    check("read: from another address it does not work", fetch(url, ip=OTHER)[0] == 403)
+    code, data, h = fetch(url)
+    check("read: none of that used it up, and the file is whole", code == 200 and data == PICTURE, code)
+    check("read: it works once", fetch(url)[0] == 404)
+    up = a.link()
+    check("read: a link to send a file hands nothing out", fetch(up)[0] == 404 and request("PUT", up, b"x")[0] == 201)
+
+    att = put(s, b"<script>alert(1)</script>" * 10_000, filename="x.html", mime="text/html\r\nX-Bad: 1")
+    _, data, h = fetch(link(att))
+    check("read: a page is not a page for a browser",
+          h["content-type"] == "application/octet-stream" and h["content-disposition"] == "attachment"
+          and h["x-content-type-options"] == "nosniff" and "sandbox" in h["content-security-policy"]
+          and h["cache-control"] == "no-store" and "x-bad" not in h, h)
+
+    att, got = put(s, PICTURE * 1000), []
+    url = link(att)
+    ts = [threading.Thread(target=lambda: got.append(fetch(url)[0])) for _ in range(30)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    check("read: 30 at the same time, one gets it", got.count(200) == 1, got)
+
+    # Who may have it is looked at when the link is used
+    url = link(att)
+    s.set_permission("laptop", "shared", "none")
+    check("read: the right taken away", fetch(url)[0] == 403)
+    check("...and no new link", a.files(get=att)[1])
+    s.set_permission("laptop", "shared", "r")
+    check("read: the right to read is enough", fetch(link(att))[0] == 200)
+    s.set_permission("laptop", "shared", "rw")
+    s.write(content="x", description="x", agent="user", namespace="shared", name="mine")
+    hidden = put(s, PICTURE, name="mine")
+    check("read: not as a file of another record", a.files(get=hidden)[1])
+    urls = [link(hidden, name="mine") for _ in range(3)]
+    s.update(namespace="shared", name="mine", agent="user", share=["someone"], _set_share=True, _trusted=True)
+    check("read: the record hidden from the agent", fetch(urls[0])[0] in (403, 404) and a.files(name="mine", get=hidden)[1])
+    s.update(namespace="shared", name="mine", agent="user", share=None, _set_share=True, _trusted=True)
+    s.detach("shared", "mine", hidden, agent="user")
+    check("read: the file removed", fetch(urls[1])[0] == 404)
+    s.delete("shared", "mine", agent="user", _trusted=True)
+    check("read: the record deleted", fetch(urls[2])[0] == 404)
+    private = put(s, PICTURE, ns="private")
+    check("read: another namespace, while the agent may read it", fetch(link(private, ns="private"))[0] == 200)
+    url = link(private, ns="private")
+    s.set_permission("laptop", "private", "none")
+    check("read: ...and when it may not", fetch(url)[0] == 403 and a.files(ns="private", get=private)[1])
+
+    # Who does not read must not keep the file in memory, nor the place
+    big = put(s, os.urandom(1_000_000) * 20)
+    was, transfer.DEADLINE = transfer.DEADLINE, 2
+    ends, lazy = [link(big) for _ in range(transfer.AT_ONCE)], []
+    try:
+        for u in ends:
+            c = socket.create_connection(("127.0.0.1", PORT), timeout=20)
+            c.sendall(f"GET {u} HTTP/1.1\r\nHost: memory.example.org\r\nX-Forwarded-For: {LAPTOP}\r\n\r\n".encode())
+            lazy.append(c)
+        check("read: two who do not read hold the places", until(lambda: FILES._running == transfer.AT_ONCE))
+        url = link(att)
+        check("...the next has to wait", fetch(url)[0] == 503)
+        check("...and the server answers", request("GET", "/healthz")[0] == 200)
+        check("read: they are cut off", until(lambda: FILES._running == 0))
+        total = 0
+        while chunk := lazy[0].recv(1_000_000):
+            total += len(chunk)
+        check("...without the whole file", total < 20_000_000, total)
+        check("...and who waited gets through", fetch(url)[0] == 200)
+    finally:
+        transfer.DEADLINE = was
+        [c.close() for c in lazy]
+    url = link(big)
+    raw(f"GET {url} HTTP/1.1\nHost: memory.example.org\nX-Forwarded-For: {LAPTOP}\n", wait=False)
+    check("read: broken off, the link is used up and the place free",
+          until(lambda: fetch(url)[0] == 404) and until(lambda: FILES._running == 0))
+
+    url = link(att)
+    a = Agent(s.rotate_key("laptop"))
+    check("read: a new key makes the link void", fetch(url)[0] == 403)
+    url = link(att)
+    s.remove_agent("laptop")
+    check("read: so does removing the agent", fetch(url)[0] == 403)
+    return Agent(s.add_agent("laptop", {"shared": "rw"}))
+
+
 def caps(s, a):
     server.TICKETS._open.clear()
     urls = [a.link() for _ in range(transfer.PER_AGENT)]
@@ -327,9 +449,10 @@ def what_the_agent_sees(s, a, tmp):
     out, err = a.files(get=out["id"])
     check("a text file is read as text", out and out["text"] == "somebody else's", err)
     check("...without a copy on the server", os.listdir(server.ATTACHMENT_OUT) == before and "path" not in out)
-    for label, data in (("a picture", b"\x89PNG\x00\xff"), ("zeros", b"a\x00b"), ("a very long text", b"x" * (server.MAX_ATTACHMENT_TEXT + 1))):
-        m = s.attach("shared", "rec", data=data, filename="f", agent="user", mime="text/plain", description="")
-        check(f"{label} is not poured into the conversation", a.files(get=m["id"])[1])
+    for label, data in (("a picture", PICTURE), ("zeros", b"a\x00b"), ("a very long text", b"x" * (server.MAX_ATTACHMENT_TEXT + 1))):
+        out, err = a.files(get=put(s, data))
+        check(f"{label} is not poured into the conversation", out and out["downloaded"] is False and "text" not in out, err)
+        check("...and no copy is left on the server", os.listdir(server.ATTACHMENT_OUT) == before and "path" not in out)
 
     curl = shutil.which("curl")
     if not curl:
@@ -348,6 +471,18 @@ def what_the_agent_sees(s, a, tmp):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     check("...and the second time says why not", "used already" in r.stdout, r.stdout + r.stderr)
 
+    target = os.path.join(tmp, "my {a,b}[1] picture.png")
+    out, _ = a.files(get=put(s, PICTURE * 50_000))
+    check("the command to fetch is the one tested here", out["command"] == f'curl -f -g -sS -o "FILE" "{out["url"]}"')
+    cmd = [curl, "-f", "-g", "-sS", "-o", target, out["url"]]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    with open(target, "rb") as fh:
+        check("curl fetches the file", fh.read() == PICTURE * 50_000, r.stderr)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    with open(target, "rb") as fh:
+        check("...and the second time fails and leaves the file alone",
+              r.returncode and "404" in r.stderr and fh.read() == PICTURE * 50_000, r.stderr)
+
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     os.environ["AI_MEMORY_CONFIG_DIR"] = os.path.join(tmp, "config")
@@ -365,7 +500,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         PORT = sock.getsockname()[1]
-    srv = uvicorn.Server(uvicorn.Config(app.build(store), host="127.0.0.1", port=PORT, log_level="error",
+    made, real = [], transfer.Endpoint
+    transfer.Endpoint = lambda *a: made.append(real(*a)) or made[-1]
+    the_app = app.build(store)
+    transfer.Endpoint, FILES = real, made[0]
+    srv = uvicorn.Server(uvicorn.Config(the_app, host="127.0.0.1", port=PORT, log_level="error",
                                         proxy_headers=False))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
@@ -378,6 +517,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         limits(store, agent)
         rights(store, agent, key)
         agent = Agent(store.rotate_key("laptop"))
+        agent = reading(store, agent)
         caps(store, agent)
         server.TICKETS._open.clear()
         what_the_agent_sees(store, agent, tmp)

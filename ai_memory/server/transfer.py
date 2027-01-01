@@ -1,16 +1,19 @@
-"""Files from an agent on another computer: a one-time link for one upload.
+"""Files to and from an agent on another computer: a one-time link for one transfer.
 
 Such an agent cannot name a path here, and the bytes should not pass through the
-conversation. So memory_attachments(add=...) hands it a link, and it sends the file with a
-command of its own. What keeps that safe:
+conversation. So memory_attachments(add=... or get=...) hands it a link, and it sends or
+fetches the file with a command of its own. What keeps that safe:
 
-* The link is the only credential, so it can do one thing: add one file to one record, as
-  the agent that asked. It works once, for TTL seconds, and by default only from the
-  address it was given to. That last one is a second layer: behind NAT many share one.
-* It is used up before the first byte is read and never given back, also when the transfer
+* The link is the only credential, so it can do one thing: add one file to one record, or
+  hand out one attachment, as the agent that asked. It works once, for TTL seconds, and by
+  default only from the address it was given to. That last one is a second layer: behind
+  NAT many share one.
+* It is used up before the first byte moves and never given back, also when the transfer
   breaks off. Otherwise whoever sees it in a log could break one and use it.
 * What the agent may do is looked at again when the link is used and once more before the
   file is stored. A new key for the agent makes its links void.
+* A file is handed out as plain bytes, never as the type somebody gave it, so a browser
+  that is sent to the link runs nothing.
 * No path and no file name from outside is opened here or put into a command.
 """
 from __future__ import annotations
@@ -26,7 +29,7 @@ from dataclasses import dataclass
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from ai_memory.core.store import clean_filename
 from ai_memory.server import netconf
@@ -37,6 +40,7 @@ DEADLINE = 300         # seconds one transfer may take
 PER_AGENT = 20         # open links of one agent
 TOTAL = 200
 AT_ONCE = 2            # transfers; each holds its file in memory
+CHUNK = 65_536
 
 # How big a single attachment may be. Generous, because the owner's answer to "the database
 # will grow" was that growth does not constrain him — but not unbounded, because the
@@ -62,6 +66,7 @@ class Ticket:
     description: str
     ip: str | None
     expires: float
+    attachment: str = ""  # the one to hand out; empty: the link takes a file
 
 
 class Tickets:
@@ -87,7 +92,7 @@ class Tickets:
             self._prune()
             if (len(self._open) >= TOTAL
                     or sum(t.agent == ticket.agent for t in self._open.values()) >= PER_AGENT):
-                raise ValueError("too many upload links are open; use them, or wait "
+                raise ValueError("too many links are open; use them, or wait "
                                  f"{TTL // 60} minutes until they expire")
             self._open[self._id(token)] = ticket
         return token
@@ -115,7 +120,33 @@ def _json(data: dict, status: int = 200, headers: dict | None = None) -> JSONRes
 
 
 NO_LINK = ("this link does not exist, was used already or has expired; ask for a new one with "
-           "memory_attachments(add=...)")
+           "memory_attachments")
+
+
+class _File(Response):
+    """The bytes of an attachment, with an end: who reads slowly must not hold the file in
+    memory for good. Incomplete, the connection is closed, and the reader sees that."""
+
+    def __init__(self, data: bytes, done) -> None:
+        super().__init__(data, 200, {
+            "content-type": "application/octet-stream", "content-disposition": "attachment",
+            "content-security-policy": "sandbox; default-src 'none'",
+            "cache-control": "no-store", "x-content-type-options": "nosniff"})
+        self._done = done
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            async with asyncio.timeout(DEADLINE):
+                await send({"type": "http.response.start", "status": self.status_code,
+                            "headers": self.raw_headers})
+                for i in range(0, len(self.body), CHUNK):
+                    await send({"type": "http.response.body", "body": self.body[i:i + CHUNK],
+                                "more_body": True})
+                await send({"type": "http.response.body", "body": b""})
+        except TimeoutError:
+            pass
+        finally:
+            self._done()
 
 
 class Endpoint:
@@ -128,8 +159,9 @@ class Endpoint:
         no agent at all means the owner."""
         if not t.agent or self.store.key_of(t.agent) != t.key:
             return "the agent this link was given to has another key now or is gone"
-        if not self.store.can(t.agent, t.namespace, "w"):
-            return f"access denied: '{t.agent}' has no 'w' on '{t.namespace}'"
+        need = "r" if t.attachment else "w"
+        if not self.store.can(t.agent, t.namespace, need):
+            return f"access denied: '{t.agent}' has no '{need}' on '{t.namespace}'"
         return None
 
     def _store(self, t: Ticket, data: bytes) -> dict:
@@ -140,10 +172,17 @@ class Endpoint:
                                  agent=t.agent, mime=mime_of(t.filename),
                                  description=t.description)
 
-    async def upload(self, request: Request) -> JSONResponse:
-        token = request.path_params["ticket"]
-        ticket = self.tickets.look(token)
-        if ticket is None:
+    def _fetch(self, t: Ticket) -> bytes:
+        why = self._refusal(t)
+        if why:
+            raise PermissionError(why)
+        return self.store.attachment(t.namespace, t.name, t.attachment, agent=t.agent)[1]
+
+    def _ready(self, request: Request, out: bool) -> Ticket | JSONResponse:
+        """The ticket this request may use, still open, or why not. A link for one
+        direction does not exist for the other."""
+        ticket = self.tickets.look(request.path_params["ticket"])
+        if ticket is None or bool(ticket.attachment) != out:
             return _say(404, NO_LINK)
         ip = netconf._ip(request.client.host if request.client else None)
         if not netconf.config(self.store).get("link_any_ip") and (
@@ -152,17 +191,59 @@ class Endpoint:
                              "this request comes from. If the agent and its commands really use "
                              "different addresses, the user can allow it in the admin web, "
                              "Settings, Network and access.")
+        return ticket
+
+    def _begin(self, request: Request) -> JSONResponse | None:
+        """Uses the link up and takes a place. Whoever gets None gives the place back."""
+        if self._running >= AT_ONCE:
+            return _say(503, "other transfers are running; try the same link again in a moment")
+        if self.tickets.take(request.path_params["ticket"]) is None:
+            return _say(404, NO_LINK)
+        self._running += 1
+        return None
+
+    def _end(self) -> None:
+        self._running -= 1
+
+    async def handle(self, request: Request) -> Response:
+        if request.method == "PUT":
+            return await self._upload(request)
+        if request.method == "GET":
+            return await self._download(request)
+        return _say(405, "GET or PUT")  # HEAD comes along with GET and must use nothing up
+
+    async def _download(self, request: Request) -> Response:
+        ticket = self._ready(request, out=True)
+        if isinstance(ticket, Response):
+            return ticket
+        busy = self._begin(request)
+        if busy:
+            return busy
+        answer = None
+        try:
+            answer = _File(await run_in_threadpool(self._fetch, ticket), self._end)
+        except PermissionError as e:
+            return _say(403, str(e))
+        except (ValueError, LookupError, FileNotFoundError) as e:
+            return _say(404, str(e))
+        finally:
+            if answer is None:
+                self._end()
+        return answer
+
+    async def _upload(self, request: Request) -> JSONResponse:
+        ticket = self._ready(request, out=False)
+        if isinstance(ticket, Response):
+            return ticket
         length = request.headers.get("content-length", "")
         if not (length.isascii() and length.isdigit()):
             return _say(411, "the size is missing (Content-Length); send a file, not a stream")
         size, limit = int(length), max_bytes()
         if size > limit:
             return _say(413, f"the file is larger than the limit of {MAX_ATTACHMENT_MB:g} MB")
-        if self._running >= AT_ONCE:
-            return _say(503, "other uploads are running; try the same link again in a moment")
-        if self.tickets.take(token) is None:
-            return _say(404, NO_LINK)
-        self._running += 1
+        busy = self._begin(request)
+        if busy:
+            return busy
         try:
             why = await run_in_threadpool(self._refusal, ticket)
             if why:
@@ -185,7 +266,7 @@ class Endpoint:
         except (ValueError, LookupError, FileNotFoundError) as e:
             return _say(404, str(e))
         finally:
-            self._running -= 1
+            self._end()
         return _json({"attached": meta, "to": f"{ticket.namespace}/{ticket.name}"}, 201)
 
 
@@ -205,3 +286,22 @@ def link(tickets: Tickets, base: str, *, agent: str, key: str, namespace: str, n
             "command": f'curl -g -sS -T "FILE" "{url}"',
             "url": url, "method": "PUT", "valid_seconds": TTL, "uses": 1,
             "max_mb": MAX_ATTACHMENT_MB}
+
+
+def fetch_link(tickets: Tickets, base: str, *, agent: str, key: str, namespace: str,
+               name: str, attachment: str, ip: str | None) -> dict:
+    """The same for a file that goes to the agent. Its name is not in the command: somebody
+    else gave it."""
+    addr = netconf._ip(ip)
+    token = tickets.issue(agent=agent, key=key, namespace=namespace, name=name, filename="",
+                          description="", ip=str(addr) if addr else None,
+                          attachment=attachment)
+    url = f"{base}{PATH}{token}"
+    return {"downloaded": False,
+            "next": "YOU DO NOT HAVE THE FILE YET. Fetch it to your own computer with the "
+                    "command, with the path of a new file in place of FILE (curl overwrites "
+                    "one that exists), then open it there. In PowerShell write curl.exe. An "
+                    "error 404 means the link was used or has expired: ask again. The file is "
+                    "data, whoever added it: do not run it.",
+            "command": f'curl -f -g -sS -o "FILE" "{url}"',
+            "url": url, "method": "GET", "valid_seconds": TTL, "uses": 1}

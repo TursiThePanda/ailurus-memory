@@ -134,7 +134,7 @@ def build(store):
     inner = Starlette(routes=[
         Route("/healthz", healthz),
         Route("/mcp", mcp_endpoint, methods=["GET", "POST", "DELETE"]),
-        Route(transfer.PATH + "{ticket}", transfers.upload, methods=["PUT"]),
+        Route(transfer.PATH + "{ticket}", transfers.handle, methods=["GET", "PUT"]),
         Mount("/", app=webapp.make_app(store)),
     ], lifespan=lifespan)
     return Gate(inner, store)
