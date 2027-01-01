@@ -364,9 +364,11 @@ Tags are a closed taxonomy: an agent may only use a tag that already exists, or 
 ## Hygiene checks
 A memory decays quietly: a record gets renamed and every `[[link]]` to it dies, a record says "AWAITING VERIFICATION" for a month, a tag is used once and forgotten. `memory_lint` (MCP) and `ai-memory-manage lint` (CLI) find that class of problem with no model and no network — they work when nothing else is running:
 
-- **broken** — a `[[link]]` pointing at a record that does not exist; an empty record. Both `[[name]]` and `[[namespace/name]]` resolve; links quoted in backticks or code blocks and placeholder words such as `[[link]]` are not checked. A broken link names the closest existing record when one is clearly meant (a typo or a rename).
+- **broken** — a `[[link]]` pointing at a record that does not exist; an empty record; a record that cannot be decrypted because its data in the file is damaged (see below). Both `[[name]]` and `[[namespace/name]]` resolve; links quoted in backticks or code blocks and placeholder words such as `[[link]]` are not checked. A broken link names the closest existing record when one is clearly meant (a typo or a rename).
 - **stale** — the record still shouts AWAITING / NOT VERIFIED / TODO / STILL OPEN about itself; or it holds a volatile fact (an IP, a port, a version, an endpoint) that nobody has confirmed in 180 days
 - **hygiene** — untagged, no description, a description that only repeats the name; a record no agent has read since counting began; **numbers that look measured but carry no date or source**
+
+**`damaged`** is a record whose row in the database file can no longer be decrypted, usually because of a failing disk or a bad copy. The rest of the memory goes on working; the record is left out of lists and searches, and the server log says which row it is. Nothing overwrites it by mistake. `memory_revert` with `version=-1` brings back the newest version in its history that can be read, with its attachments; if no version can be read, only a backup has it. Until it is restored or deleted, its namespace cannot be deleted and no namespace can be renamed. Check the disk as well.
 
 The staleness check counts from `verified` when there is one and from `updated` otherwise, and only fires on records that actually contain something perishable — a record about a decision or a preference can sit for years and stay true, and nagging about it is how a check earns its way into being ignored.
 

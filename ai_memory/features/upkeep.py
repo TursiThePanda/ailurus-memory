@@ -59,6 +59,7 @@ FIX_BY_CHECK = {
     "echo-description": "safe",
     "unstructured": "safe",
     "long-description": "safe",
+    "damaged": "ask_user",
     "empty": "ask_user",
     "ambiguous-link": "ask_user",
     "pending": "ask_user",
@@ -184,7 +185,8 @@ def _overlap_findings(store, agent, readable) -> list[dict]:
 
 def _compute(store, agent, readable) -> list[dict]:
     records = [r for r in store.dump(agent=agent) if readable(r["namespace"])]
-    found = [f for f in lint.run(records, reads_since=store.reads_since())
+    damaged = [d for d in store.damaged(agent=agent) if readable(d["namespace"])]
+    found = [f for f in lint.run(records, reads_since=store.reads_since(), damaged=damaged)
              if f["check"] not in SKIP_CHECKS]
     found += _overlap_findings(store, agent, readable)
     return [_decorate(f) for f in found]

@@ -328,7 +328,10 @@ def _ranked(store, query, limit, threshold, agent, readable, among) -> list[tupl
         if len(hits) >= limit or score[i] < threshold:
             break
         ns, name = keys[i]
-        rec = store.peek(ns, name, agent=agent)
+        try:
+            rec = store.peek(ns, name, agent=agent)
+        except ValueError:  # damaged since it was indexed
+            rec = None
         if rec is None:  # deleted in this very moment
             continue
         hits.append(({"namespace": ns, "name": name, "score": round(float(score[i]), 3),
@@ -340,7 +343,10 @@ def _ranked(store, query, limit, threshold, agent, readable, among) -> list[tupl
 
 def _place(store, key: tuple[str, str], piece: int | None, hashes: list[str] | None,
            chars: int) -> dict | None:
-    rec = store.text(*key) if piece is not None else None
+    try:
+        rec = store.text(*key) if piece is not None else None
+    except ValueError:  # damaged since it was indexed
+        rec = None
     found = pieces(rec) if rec else []
     # a record changed a moment ago can have other pieces than its vectors
     if piece is None or piece >= len(found) or _hash(found[piece][1]) != hashes[piece]:

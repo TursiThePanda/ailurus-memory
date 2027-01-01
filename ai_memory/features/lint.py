@@ -113,7 +113,15 @@ def _finding(severity: str, check: str, namespace: str, name: str, detail: str) 
             "name": name, "detail": detail}
 
 
-def check_links(records: list[dict]) -> list[dict]:
+def check_damaged(damaged: list[dict]) -> list[dict]:
+    """Records that cannot be decrypted (SecureStore.damaged). Every other check works on
+    records that can be read, so without this one they would just be missing."""
+    return [_finding("broken", "damaged", d["namespace"], d["name"],
+                     f"{d['detail']} Tell the user: the disk or the file may be failing.")
+            for d in damaged]
+
+
+def check_links(records: list[dict], damaged: list[dict] = ()) -> list[dict]:
     """`[[links]]` pointing at a record that does not exist.
 
     Links are mostly written by NAME across every namespace -- `[[reference-lmstudio]]`
@@ -127,8 +135,9 @@ def check_links(records: list[dict]) -> list[dict]:
     A broken link carries `target` and, when one existing name is close enough,
     `suggestion` -- the likely intended record, usually a rename or a typo.
     """
-    names = {r["name"] for r in records}
-    resolver = links.Resolver((r["namespace"], r["name"]) for r in records)
+    there = [*records, *damaged]  # a damaged record exists, a link to it is no mistake
+    names = {r["name"] for r in there}
+    resolver = links.Resolver((r["namespace"], r["name"]) for r in there)
     out = []
     for r in records:
         for target in links.extract_targets(r.get("content") or ""):
@@ -408,14 +417,14 @@ def check_unread(records: list[dict], *, min_age_days: int = UNREAD_AFTER_DAYS,
 REMINDER_OVERDUE_DAYS = 30
 
 
-def check_reminders(records: list[dict]) -> list[dict]:
+def check_reminders(records: list[dict], damaged: list[dict] = ()) -> list[dict]:
     """Reminders that will never be delivered, or have been ignored for a month.
 
     A reminder is the one record the server brings up unasked (features/reminders.py),
     so its failure is silent by nature: one with no due date and no subject, or whose
     subject was deleted, simply never comes up again.
     """
-    known = {f"{r['namespace']}/{r['name']}" for r in records}
+    known = {f"{r['namespace']}/{r['name']}" for r in [*records, *damaged]}
     now = datetime.now(timezone.utc)
     out = []
     for r in records:
@@ -462,7 +471,7 @@ OPTIONAL_CHECKS = (check_lonely_tags,)
 
 
 def run(records: list[dict], *, include_optional: bool = False,
-        reads_since: str | None = None) -> list[dict]:
+        reads_since: str | None = None, damaged: list[dict] = ()) -> list[dict]:
     """Every check over already-loaded records. Sorted worst first, then by record.
 
     `include_optional` adds the checks that are too noisy to be worth reading every
@@ -470,14 +479,17 @@ def run(records: list[dict], *, include_optional: bool = False,
 
     `reads_since` is when read counting started; check_unread stays silent without it,
     since it cannot tell "nobody wants this" from "we only started counting today".
+
+    `damaged` is what SecureStore.damaged() returns.
     """
     order = {"broken": 0, "stale": 1, "hygiene": 2}
     checks = CHECKS + (OPTIONAL_CHECKS if include_optional else ())
-    findings = []
+    findings = check_damaged(damaged)
     knowledge = [r for r in records if r.get("type") != "reminder"]
     for check in checks:
         subject = knowledge if check in NOT_FOR_REMINDERS else records
         findings.extend(check(subject, since=reads_since) if check is check_unread
+                        else check(subject, damaged) if check in (check_links, check_reminders)
                         else check(subject))
     findings.sort(key=lambda f: (order.get(f["severity"], 9), f["namespace"], f["name"]))
     return findings

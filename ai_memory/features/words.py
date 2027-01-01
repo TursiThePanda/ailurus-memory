@@ -104,7 +104,9 @@ class Index:
             doc = self.docs.get(key)
             if doc is None or doc["nonce"] != nonce:
                 self._drop(key)
-                self._add(key, nonce, load(key))
+                payload = load(key)
+                if payload is not None:  # None: it cannot be decrypted
+                    self._add(key, nonce, payload)
         for key in [k for k in self.docs if k not in seen]:
             self._drop(key)
 

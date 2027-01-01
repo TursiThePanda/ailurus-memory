@@ -40,7 +40,7 @@ from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.features import usage
 from ai_memory.core import paths
-from ai_memory.core.store import SecureStore, lf, rev, slugify
+from ai_memory.core.store import DamagedRecord, SecureStore, lf, rev, slugify
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -915,7 +915,11 @@ def memory_move(namespace: str, name: str, to_namespace: str,
     src = STORE.read(namespace, name, agent=_viewer())
     target = to_name or name
     # The write below is _trusted, so it does not check who may see what is there now
-    there = STORE.peek(to_namespace, target)
+    try:
+        there = STORE.peek(to_namespace, target)
+    except DamagedRecord:
+        STORE.peek(to_namespace, target, agent=_viewer())  # says so to who may see it
+        raise FileNotFoundError(f"memory does not exist: {to_namespace}/{target}") from None
     if there and there["namespace"] == src["namespace"] and there["name"] == src["name"]:
         raise ValueError("the record is already there")
     if there and STORE.peek(to_namespace, target, agent=_viewer()) is None:
@@ -981,6 +985,8 @@ def memory_lint(severity: str | None = None, limit: int = 100,
       record, never as an opener and never as an aside to an unrelated question. Act on
       the answer; if they want it left as it is, resolve it as 'user_said_keep'.
     * 'note': nothing to do now; keep it in mind the next time you write that record.
+    The check 'damaged' (a record that cannot be decrypted) is different: tell the user
+    right away.
 
     `resolve=[{"id": ..., "outcome": ...}]` records a decision first, so nobody raises
     the item again: 'fixed' (you fixed it), 'not_a_problem' (both hold until the record
@@ -996,11 +1002,12 @@ def memory_lint(severity: str | None = None, limit: int = 100,
     if resolve:
         resolved = upkeep.resolve(STORE, resolve, agent=_agent(), viewer=_viewer(),
                                   agent_may_write=_can_write, readable=_can_read)
-    records = STORE.dump(agent=_viewer())
+    records, damaged = STORE.dump(agent=_viewer()), STORE.damaged(agent=_viewer())
     if MODE_HTTP:
         records = [r for r in records if STORE.can(_agent(), r["namespace"], "r")]
+        damaged = [d for d in damaged if STORE.can(_agent(), d["namespace"], "r")]
     findings = lint.run(records, include_optional=include_optional,
-                        reads_since=STORE.reads_since())
+                        reads_since=STORE.reads_since(), damaged=damaged)
     findings, dismissed = upkeep.apply_decisions(STORE, findings)
     if severity:
         findings = [f for f in findings if f["severity"] == severity]

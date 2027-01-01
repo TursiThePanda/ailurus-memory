@@ -16,11 +16,14 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 import os
+
+from cryptography.exceptions import InvalidTag
 
 from ai_memory.core.crypto import Cipher, derive_kek, unwrap_dek, wrap_dek
 from ai_memory.features import links
@@ -37,6 +40,15 @@ NOTE_MAX_CHARS = 300
 
 class WrongPassphrase(Exception):
     pass
+
+
+class DamagedRecord(ValueError):
+    """A record is there, but its row cannot be decrypted. `gov` says who may know: the
+    newest version in the history that can be read, or nobody but the user."""
+
+    def __init__(self, message: str, gov: dict) -> None:
+        super().__init__(message)
+        self.gov = gov
 
 
 def _now() -> str:
@@ -92,6 +104,7 @@ class SecureStore:
         self._lock = threading.Lock()
         self._words = words.Index()   # both in RAM only, brought up to date on use
         self._vectors: dict = {}
+        self._reported: set = set()  # damaged rows the log already has
         self.changed = threading.Event()     # a record changed; semantic.Worker waits for it
         self.vectors_in_background = False   # that worker runs
         self.closed = False
@@ -118,8 +131,8 @@ class SecureStore:
         """name, description and content of a record without counting it as read; None
         when it does not exist or is hidden from `agent`."""
         with self._lock:
-            p = self._get_payload(namespace, name)
-        if p is None or not self.can_record(agent, p):
+            p = self._visible(namespace, name, agent)
+        if p is None:
             return None
         return {"name": p["name"], "description": p.get("description", ""),
                 "content": p.get("content") or "", "updated": p.get("updated", "")}
@@ -302,13 +315,20 @@ class SecureStore:
         A name can be used again after a delete, by anybody who may write here. Those
         are different records, so each life is judged by its own state: `gov` is the
         payload that says who may see it, which is the live record for the present life
-        and the last full version for one that was deleted. `rows` are
-        (id, ts, action, agent, payload)."""
+        and the last full version for one that was deleted or whose live row is damaged.
+        `rows` are (id, ts, action, agent, payload).
+
+        A version that cannot be read may have been the one that restricted the record,
+        so until a newer one can be read, only the user sees it."""
         lives: list[dict] = [{"rows": [], "gov": None, "live": False}]
         for hid, ts, action, by, nonce, ct in self.db.execute(
                 "SELECT id, ts, action, agent, nonce, ct FROM history"
                 " WHERE namespace=? AND name_idx=? ORDER BY id", (_safe(namespace), idx)):
-            p = self.cipher.decrypt(nonce, ct)
+            p = self._decrypt(nonce, ct)
+            if p is None:
+                p = {"content": None, "note": "this version is damaged and cannot be decrypted"}
+                if action in ("write", "update", "revert"):
+                    lives[-1]["gov"] = {**(lives[-1]["gov"] or {}), "share": []}
             lives[-1]["rows"].append((hid, ts, action, by, p))
             if p.get("content") is not None or (  # a purge leaves only its restriction
                     lives[-1]["gov"] is None and p.get("share") is not None):
@@ -318,7 +338,8 @@ class SecureStore:
         row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=? AND name_idx=?",
                               (_safe(namespace), idx)).fetchone()
         if row:
-            lives[-1].update(gov=self.cipher.decrypt(*row), live=True)
+            p = self._decrypt(*row)
+            lives[-1].update(gov=p or lives[-1]["gov"] or {"share": []}, live=True)
         elif not lives[-1]["rows"]:
             lives.pop()
         return lives
@@ -333,7 +354,77 @@ class SecureStore:
                               (_safe(namespace), idx)).fetchone()
         if not row:
             return None
-        return self.cipher.decrypt(row[0], row[1])
+        p = self._live_payload(_safe(namespace), idx, *row)
+        if p is None:
+            life = self._lives(namespace, idx)[-1]
+            raise DamagedRecord(f"{_safe(namespace)}/{_safe(name)} {self._damage(life)}",
+                                life["gov"])
+        return p
+
+    def _visible(self, namespace: str, name: str, viewer: str | None) -> dict | None:
+        """The payload, or None when there is no such record or `viewer` may not see it.
+        Raises DamagedRecord only to somebody who may see the record."""
+        try:
+            p = self._get_payload(namespace, name)
+        except DamagedRecord as e:
+            if self.can_record(viewer, e.gov):
+                raise
+            return None
+        return p if p is not None and self.can_record(viewer, p) else None
+
+    # ---------- damaged rows ----------
+    def _decrypt(self, nonce, ct) -> dict | None:
+        """The payload of a row, or None when it cannot be decrypted."""
+        try:
+            return self.cipher.decrypt(nonce, ct)
+        except (InvalidTag, ValueError, TypeError):
+            return None
+
+    def _live_payload(self, ns: str, idx: str, nonce, ct) -> dict | None:
+        """The payload of a row of `memories`. None when it is damaged: one such row must
+        not take the whole memory down. The log gets it once, without the name, which is
+        not readable in the file either. Takes no lock."""
+        p = self._decrypt(nonce, ct)
+        if p is None and (ns, idx, nonce) not in self._reported:
+            self._reported.add((ns, idx, nonce))
+            print(f"[ai-memory] a record in '{ns}' cannot be decrypted (table memories, "
+                  f"name_idx {idx}). It is left out of lists and searches; memory_lint "
+                  "says what can be done.", file=sys.stderr, flush=True)
+        return p
+
+    @staticmethod
+    def _damage(life: dict) -> str:
+        last = next((ts for _, ts, _, _, p in reversed(life["rows"])
+                     if p.get("content") is not None), None)
+        return ("cannot be decrypted: its data in the database is damaged. "
+                + (f"The newest version in its history that can be read is from {last}; "
+                   "memory_revert with version=-1 brings it back." if last else
+                   "No version in its history can be read either, so only a backup has it."))
+
+    def damaged(self, *, agent: str | None = None) -> list[dict]:
+        """Records whose row cannot be decrypted: namespace, name and what can be done.
+        The name comes from the history; without one it is a stand-in in brackets."""
+        out = []
+        with self._lock:
+            for ns, idx, nonce, ct in self.db.execute(
+                    "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall():
+                if self._live_payload(ns, idx, nonce, ct) is not None:
+                    continue
+                life = self._lives(ns, idx)[-1]
+                if self.can_record(agent, life["gov"]):
+                    name = next((p["name"] for *_, p in reversed(life["rows"])
+                                 if p.get("name")), f"(unreadable {idx[:8]})")
+                    out.append({"namespace": ns, "name": name, "detail": self._damage(life)})
+        return out
+
+    def _whole(self, nonce, ct) -> dict:
+        """For a change to a whole namespace, which must not skip anything."""
+        p = self._decrypt(nonce, ct)
+        if p is None:
+            raise ValueError("a record or a version in the history cannot be decrypted, so "
+                             "nothing was changed. memory_lint lists damaged records; restore "
+                             "or delete them first.")
+        return p
 
     def _log(self, action: str, agent: str, namespace: str, name: str,
              payload: dict | None, note: str | None = None, **extra) -> None:
@@ -360,13 +451,13 @@ class SecureStore:
         client or a project just as well as a record can."""
         counts: dict[str, int] = {}
         with self._lock:
-            rows = self.db.execute("SELECT namespace, nonce, ct FROM memories").fetchall()
+            rows = self.db.execute("SELECT namespace, name_idx, nonce, ct FROM memories").fetchall()
         readable = {ns: viewer is None or self.can(viewer, ns, "r") for ns in {x[0] for x in rows}}
-        for ns, nonce, ct in rows:
+        for ns, idx, nonce, ct in rows:
             if not readable[ns]:
                 continue
-            p = self.cipher.decrypt(nonce, ct)
-            if not self.can_record(viewer, p):
+            p = self._live_payload(ns, idx, nonce, ct)
+            if p is None or not self.can_record(viewer, p):
                 continue
             for t in p.get("tags", []):
                 counts[t] = counts.get(t, 0) + 1
@@ -422,24 +513,34 @@ class SecureStore:
               _action: str = "write", _author: str | None = None,
               _created: str | None = None, _share: list[str] | None = None,
               note: str | None = None, reminder: dict | None = None,
-               _viewer: str | None = None, _only_new: bool = False) -> dict:
-        """`_only_new` refuses to replace a record that exists. `_author`/`_created`/`_share` carry provenance and the user's sharing
-        setting over when a record is recreated elsewhere (a move) — without them the
-        mover would become the author, the creation date would reset to now, and a
-        restricted record would silently become visible to everyone."""
+               _viewer: str | None = None, _only_new: bool = False,
+              _repair: bool = False) -> dict:
+        """`_only_new` refuses to replace a record that exists. `_repair` (revert) may replace
+        one that cannot be decrypted; anything else would lose what it was.
+
+        `_author`/`_created`/`_share` carry provenance and the user's sharing setting over
+        when a record is recreated elsewhere (a move) — without them the mover would become
+        the author, the creation date would reset to now, and a restricted record would
+        silently become visible to everyone."""
         if not _trusted:
             self._check_tags(tags, new_tags, _viewer)
         with self._lock:
             namespace = _safe(namespace or agent or "shared")
             name = _safe(name or slugify(description)[:60])
             now = _now()
-            existing = self._get_payload(namespace, name)
+            refusal = None
+            try:
+                existing = self._get_payload(namespace, name)
+            except DamagedRecord as e:
+                existing, refusal = e.gov, None if _repair else e
             if existing and not self.can_record(None if _trusted else agent, existing):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
+            if refusal:
+                raise refusal
             if existing and _only_new:
                 raise ValueError(f"{namespace}/{name} already exists")
-            created = existing["created"] if existing else (_created or now)
-            author = existing["author"] if existing else (_author or agent)
+            created = (existing or {}).get("created") or _created or now
+            author = (existing or {}).get("author") or _author or agent
             # the payload is rebuilt from scratch here, so anything the caller does not
             # pass has to be carried over explicitly — `share` is the user's setting and
             # an agent overwriting the record must not silently clear it
@@ -486,10 +587,8 @@ class SecureStore:
         if _set_share and not _trusted:
             raise PermissionError("share can only be set by the user, not by an agent")
         with self._lock:
-            p = self._get_payload(namespace, name)
+            p = self._visible(namespace, name, None if _trusted else agent)
             if p is None:
-                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            if not self.can_record(None if _trusted else agent, p):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
             if if_rev and if_rev != rev(p.get("content")):
                 raise ValueError(f"{namespace}/{name} was changed by {p.get('updated_by')} at "
@@ -531,8 +630,8 @@ class SecureStore:
         fine" entries would make the history harder to read for no gain.
         """
         with self._lock:
-            p = self._get_payload(namespace, name)
-            if p is None or not self.can_record(None if _trusted else agent, p):
+            p = self._visible(namespace, name, None if _trusted else agent)
+            if p is None:
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
             p["verified"] = _now()
             p["verified_by"] = agent
@@ -544,12 +643,10 @@ class SecureStore:
 
     def read(self, namespace: str, name: str, *, agent: str | None = None) -> dict:
         with self._lock:
-            p = self._get_payload(namespace, name)
+            p = self._visible(namespace, name, agent)
             if p is None:
-                raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
-            if not self.can_record(agent, p):
-                # deliberately the same error as a missing record: a restricted record
-                # must not be discoverable by probing for names
+                # deliberately one error for a missing and a hidden record: a restricted
+                # record must not be discoverable by probing for names
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
             self._note_read(namespace, name, agent)
             return {**self._summary(_safe(namespace), p),
@@ -560,8 +657,8 @@ class SecureStore:
         Unlike read() it is not counted as a read: the server uses it to look before a
         write, and that must not make a record nobody consults look alive."""
         with self._lock:
-            p = self._get_payload(namespace, name)
-            if p is None or not self.can_record(agent, p):
+            p = self._visible(namespace, name, agent)
+            if p is None:
                 return None
             return self._summary(_safe(namespace), p)
 
@@ -591,8 +688,8 @@ class SecureStore:
         rest of the store gives. Attachments inherit the record's visibility — there is
         no separate ACL, because a file that outlived its record's restriction would be
         a hole in the per-record permissions."""
-        p = self._get_payload(namespace, name)
-        if p is None or not self.can_record(None if _trusted else agent, p):
+        p = self._visible(namespace, name, None if _trusted else agent)
+        if p is None:
             raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
         return p
 
@@ -702,7 +799,10 @@ class SecureStore:
     def delete(self, namespace: str, name: str, *, agent: str,
                _trusted: bool = False, _moved: bool = False) -> dict:
         with self._lock:
-            p = self._get_payload(namespace, name)
+            try:
+                p = self._get_payload(namespace, name)
+            except DamagedRecord as e:  # can go like any other; its history stays
+                p = e.gov
             if p is not None and not self.can_record(None if _trusted else agent, p):
                 raise FileNotFoundError(f"memory does not exist: {namespace}/{name}")
             idx = self._idx(namespace, name)
@@ -730,12 +830,14 @@ class SecureStore:
         """Record summaries. `tags` = must contain ALL of the given tags (AND)."""
         with self._lock:
             if namespace:
-                rows = self.db.execute("SELECT namespace, nonce, ct FROM memories WHERE namespace=?",
-                                       (_safe(namespace),)).fetchall()
+                rows = self.db.execute("SELECT namespace, name_idx, nonce, ct FROM memories"
+                                       " WHERE namespace=?", (_safe(namespace),)).fetchall()
             else:
-                rows = self.db.execute("SELECT namespace, nonce, ct FROM memories").fetchall()
-            payloads = [(r[0], self.cipher.decrypt(r[1], r[2])) for r in rows]
-            out = [self._summary(ns, p) for ns, p in payloads if self.can_record(agent, p)]
+                rows = self.db.execute(
+                    "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall()
+            payloads = [(r[0], self._live_payload(*r)) for r in rows]
+            out = [self._summary(ns, p) for ns, p in payloads
+                   if p is not None and self.can_record(agent, p)]
         if type:
             out = [m for m in out if m["type"] == type]
         if tags:
@@ -750,11 +852,12 @@ class SecureStore:
         Kept out of the summary on purpose: list() feeds memory_list, and every agent
         would pay for a number only the admin table uses."""
         with self._lock:
-            rows = self.db.execute("SELECT namespace, nonce, ct FROM memories").fetchall()
+            rows = self.db.execute("SELECT namespace, name_idx, nonce, ct FROM memories").fetchall()
             out = {}
-            for ns, nonce, ct in rows:
-                p = self.cipher.decrypt(nonce, ct)
-                out[(ns, p["name"])] = len(p.get("content", ""))
+            for row in rows:
+                p = self._live_payload(*row)
+                if p is not None:
+                    out[(row[0], p["name"])] = len(p.get("content", ""))
         return out
 
     # ---------- vectors ----------
@@ -856,14 +959,14 @@ class SecureStore:
         to keep listings cheap; the hygiene checks need the body to find links and
         markers, so this is the one place that pays for decrypting everything."""
         with self._lock:
-            rows = self.db.execute("SELECT namespace, nonce, ct FROM memories").fetchall()
-            payloads = [(ns, self.cipher.decrypt(nonce, ct)) for ns, nonce, ct in rows]
+            rows = self.db.execute("SELECT namespace, name_idx, nonce, ct FROM memories").fetchall()
+            payloads = [(row[0], self._live_payload(*row)) for row in rows]
             stats = self.read_stats()
         return [{**self._summary(ns, p), "created": p.get("created", ""),
                  "content": p.get("content", ""),
                  **stats.get((ns, self._idx(ns, p["name"])),
                              {"reads": 0, "last_read": None, "last_read_by": None})}
-                for ns, p in payloads if self.can_record(agent, p)]
+                for ns, p in payloads if p is not None and self.can_record(agent, p)]
 
     def search(self, query: str, *, namespaces: list[str] | None = None,
                limit: int | None = 10, type: str | None = None,
@@ -899,7 +1002,10 @@ class SecureStore:
 
     def excerpt(self, namespace: str, name: str, query: str, chars: int) -> dict | None:
         """Where a record's text has the words of the query (words.excerpt)."""
-        rec = self.text(namespace, name)
+        try:
+            rec = self.text(namespace, name)
+        except DamagedRecord:  # since it was indexed
+            return None
         return words.excerpt(rec["content"], query, chars) if rec else None
 
     def matching(self, namespaces: list[str] | None = None, *, type: str | None = None,
@@ -932,7 +1038,7 @@ class SecureStore:
         def load(key):
             row = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?"
                                   " AND name_idx=?", key).fetchone()
-            return self.cipher.decrypt(*row)
+            return self._live_payload(*key, *row)
         self._words.sync([((ns, idx), bytes(nonce)) for ns, idx, nonce in self.db.execute(
             "SELECT namespace, name_idx, nonce FROM memories").fetchall()], load)
 
@@ -1123,7 +1229,7 @@ class SecureStore:
                             f"SELECT name_idx, nonce, ct FROM {table} WHERE namespace=?",
                             (old,)).fetchall():
                         if idx not in names or table == "memories":
-                            names[idx] = self.cipher.decrypt(nonce, ct)["name"]
+                            names[idx] = self._whole(nonce, ct)["name"]
                 for (idx,) in self.db.execute(
                         "SELECT DISTINCT name_idx FROM attachments WHERE namespace=?", (old,)):
                     if idx not in names:
@@ -1142,7 +1248,7 @@ class SecureStore:
                 moved = fixed = 0
                 for ns, idx, nonce, ct in self.db.execute(
                         "SELECT namespace, name_idx, nonce, ct FROM memories").fetchall():
-                    p = self.cipher.decrypt(nonce, ct)
+                    p = self._whole(nonce, ct)
                     text = p.get("content") or ""
                     about = (p.get("reminder") or {}).get("about") or []
                     abouts = [f"{new}/{x.split('/', 1)[1]}" if x.startswith(old + "/") else x
@@ -1202,7 +1308,7 @@ class SecureStore:
                     raise FileNotFoundError(f"namespace does not exist: {ns}")
                 rows = self.db.execute("SELECT nonce, ct FROM memories WHERE namespace=?",
                                        (ns,)).fetchall()
-                names = [self.cipher.decrypt(*row)["name"] for row in rows]
+                names = [self._whole(*row)["name"] for row in rows]
                 files = self.db.execute("SELECT count(*) FROM attachments WHERE namespace=?",
                                         (ns,)).fetchone()[0]
                 for table in ("memories", "vectors", "attachments"):
@@ -1294,7 +1400,9 @@ class SecureStore:
             for ns, idx, ts, nonce, ct in self.db.execute(
                     "SELECT namespace, name_idx, ts, nonce, ct FROM history"
                     " WHERE action='write'"):
-                p = self.cipher.decrypt(nonce, ct)
+                p = self._decrypt(nonce, ct)
+                if p is None:
+                    continue
                 written.setdefault((p.get("created"), p.get("author"), p.get("content")),
                                    []).append((ns, idx, datetime.fromisoformat(ts)))
             for ns, idx in self.db.execute(
@@ -1366,7 +1474,7 @@ class SecureStore:
                           new_tags=t.get("tags"),
                           _author=t.get("author"), _created=t.get("created"),
                           _share=share, reminder=t.get("reminder"),
-                          _trusted=_trusted, _viewer=_viewer)
+                          _trusted=_trusted, _viewer=_viewer, _repair=True)
 
     # ---------- auth (agents / keys / permissions) ----------
     def _agent_rec(self, name: str):
@@ -1482,8 +1590,8 @@ class SecureStore:
         for ns, idx, nonce, ct in rows:
             if not readable[ns]:
                 continue
-            p = self.cipher.decrypt(nonce, ct)
-            if self.can_record(viewer, p):
+            p = self._live_payload(ns, idx, nonce, ct)
+            if p is not None and self.can_record(viewer, p):
                 out.append((ns, idx, p))
         return out
 

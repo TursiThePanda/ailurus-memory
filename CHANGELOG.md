@@ -23,6 +23,14 @@ private repository; their entries are summaries of its history.
   saved by an older version too, and an edit stores them with plain line ends again. Saving
   without a change makes no new version.
 - "Export now" without a folder says that no folder is set.
+- One record whose data in the file is damaged no longer takes the whole memory down.
+  `memory_list`, `memory_search`, `memory_lint`, `memory_tags`, writing a record with a tag and
+  most pages of the admin web failed without saying why. The record is now left out, the server
+  log says which row it is (once), and `memory_lint`, `ai-memory-manage lint` and the upkeep page
+  have a finding `damaged` for it. Reading the record says that it cannot be decrypted, and
+  `memory_revert` brings back the newest version in its history that can be read. It is not
+  overwritten by mistake, and agents that may not see it learn nothing about it. Renaming or
+  deleting a whole namespace still stops at such a record and now says so.
 - Error pages of the admin web that showed only a name in quotes say what is wrong, and each one
   after an expired form has a link back.
 

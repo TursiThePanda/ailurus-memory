@@ -172,7 +172,7 @@ def main():
                       f" ignored by search until rebuilt: ai-memory-manage embed --index")
     elif args.cmd == "lint":
         from ai_memory.features import lint as lint_mod
-        findings = lint_mod.run(s.dump(), include_optional=args.all)
+        findings = lint_mod.run(s.dump(), include_optional=args.all, damaged=s.damaged())
         if args.severity:
             findings = [f for f in findings if f["severity"] == args.severity]
         if not findings:
