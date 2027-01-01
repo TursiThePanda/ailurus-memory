@@ -6,6 +6,8 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+## [1.15.0] — 2027-01-01
+
 ### Added
 - An agent on another computer can read any attachment: for a picture, a PDF or a text over
   100,000 characters `get` answers with a one-time link and the command that fetches the file.
