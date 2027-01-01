@@ -505,8 +505,8 @@ TEXTS = {
     "Public address": "Indirizzo pubblico",
     "The address agents on other computers reach this memory at. An agent that adds or reads a file gets a one-time link, and the link starts with it. Empty: the name the agent used.":
         "L’indirizzo a cui gli agenti su altri computer raggiungono questa memoria. Un agente che aggiunge o legge un file riceve un link monouso, e il link inizia con esso. Vuoto: il nome usato dall’agente.",
-    "Accept a one-time link from another IP address than the agent has":
-        "Accetta un link monouso da un indirizzo IP diverso da quello dell’agente",
+    "Accept an upload link from another IP address than the agent has":
+        "Accetta un link di caricamento da un indirizzo IP diverso da quello dell’agente",
     "Only if the agent and the commands it runs reach this memory from different addresses. Whoever gets hold of an unused link could then send a file with it from anywhere.":
         "Solo se l’agente e i comandi che esegue raggiungono questa memoria da indirizzi diversi. Chi ottenesse un link non usato potrebbe allora inviare un file da qualsiasi luogo.",
     "Agents on this machine may name files by path": "Gli agenti su questo computer possono indicare i file tramite percorso",

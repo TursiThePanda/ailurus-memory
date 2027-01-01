@@ -73,10 +73,11 @@ _DEVICES = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?", re.IGNO
 def clean_filename(name: str) -> str:
     """The name an attachment is kept under. It comes from somebody else and ends up on the
     disks of others: the last part only, by the rules of every system, without characters
-    that cannot be seen or that Windows refuses, and short enough for any file system."""
+    that cannot be seen, that Windows refuses or that a shell runs inside quotes, and short
+    enough for any file system."""
     name = re.split(r"[\\/]", name or "")[-1]
     name = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
-    name = re.sub(r'[<>:"|?*]', "_", name).strip().lstrip("-").rstrip(". ")
+    name = re.sub(r'[<>:"|?*$`]', "_", name).strip().lstrip("-").rstrip(". ")
     if _DEVICES.fullmatch(name):
         name = "_" + name
     stem, ext = os.path.splitext(name)

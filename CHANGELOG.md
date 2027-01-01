@@ -9,12 +9,14 @@ private repository; their entries are summaries of its history.
 ### Added
 - An agent on another computer can read any attachment: for a picture, a PDF or a text over
   100,000 characters `get` answers with a one-time link and the command that fetches the file.
-  The link is valid for 10 minutes, for that one attachment, and from the agent's own address;
-  the right to read is checked again when it is used.
+  The link is valid for 10 minutes, for that one attachment, and only from the agent's own
+  address; the right to read is checked again when it is used.
 
 ### Changed
-- The switch in Settings, Network and access that accepts an upload link from another IP address
-  applies to the links for reading too. If you turned it on, look whether you still want it.
+- One agent can run two transfers of attachments at once, all together four. It was two for all,
+  so one agent could hold up the others.
+- `$` and the backtick in the names of new attachments become `_`: a shell runs what they start
+  even inside double quotes.
 
 ## [1.14.0] — 2027-01-01
 

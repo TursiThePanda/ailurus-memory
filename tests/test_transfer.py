@@ -9,12 +9,14 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)
 import http.client
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
 import tempfile
 import threading
 import time
+from unittest import mock
 
 import uvicorn
 
@@ -160,7 +162,7 @@ def rules():
 def file_names():
     for given, want in (("../../etc/passwd", "passwd"), ("..\\..\\x.bat", "x.bat"), ("C:\\a\\b.txt", "b.txt"),
                         ("con.txt", "_con.txt"), ("-rf", "rf"), ("a\u202egpj.exe", "agpj.exe"), ("a\r\nb.txt", "ab.txt"),
-                        ("..", "file"), ("", "file"), ("Zpráva č. 1.md", "Zpráva č. 1.md"), ("x. . ", "x")):
+                        ("..", "file"), ("", "file"), ("Zpráva č. 1.md", "Zpráva č. 1.md"), ("x. . ", "x"), ("$(id)`id`.png", "_(id)_id_.png")):
         check(f"name {given!a}", clean_filename(given) == want, clean_filename(given))
     check("a long name keeps its ending", clean_filename("ž" * 300 + ".md").endswith("ž.md")
           and len(clean_filename("ž" * 300 + ".md").encode()) <= 200)
@@ -230,7 +232,7 @@ def limits(s, a):
           b" 404 " in raw(put_head("/mcp/files/nonsense", "Content-Length: 99999999999\n")))
 
     was, transfer.DEADLINE = transfer.DEADLINE, 1
-    slow, got = [a.link() for _ in range(transfer.AT_ONCE)], []
+    slow, got = [a.link() for _ in range(transfer.AT_ONCE_EACH)], []
     try:
         ts = [threading.Thread(target=lambda u=u: got.append(raw(put_head(u, "Content-Length: 10\n"), b"x"))) for u in slow]
         [t.start() for t in ts]
@@ -241,6 +243,9 @@ def limits(s, a):
         check("the server answers meanwhile", request("GET", "/healthz")[0] == 200)
         [t.join() for t in ts]
         check("a slow transfer is ended", all(b" 408 " in g for g in got), got)
+        FILES._running += ["others"] * transfer.AT_ONCE
+        check("...and who has none running waits when the others take all places", request("PUT", url, b"x")[0] == 503)
+        FILES._running.clear()
         check("...its place is free again, and who waited can use the link", request("PUT", url, b"x")[0] == 201)
     finally:
         transfer.DEADLINE = was
@@ -326,10 +331,20 @@ def reading(s, a):
         out, err = a.files(get=att, **args)
         assert out, err
         return out["url"].split("example.org", 1)[1]
-    att = put(s, PICTURE, filename='$(id)";rm -rf ~.png')
+    server.TICKETS._open.clear()
+
+    def command(att):
+        out, _ = a.files(get=att)
+        return out["command"].replace(out["url"], "URL")
+    with mock.patch("ai_memory.core.store.clean_filename", lambda n: n):  # kept before 1.14
+        for evil, ending in (('$(id)";rm -rf ~.png', ".png"), ("x.$(id)", ""), ("x.p`id`", ""), ("x.png\n", ""),
+                             ("CLAUDE.md", ".md"), (".bashrc", ".bashrc"), ("x.aaaaaaaaa", ""), ("x.JPG", ".jpg"), ("", "")):
+            att = put(s, PICTURE, filename=evil)
+            check(f"read: of the name {evil!a} only a plain ending is in the command",
+                  command(att) == f'curl -f -g -sS -o "{att}{ending}" "URL"', command(att))
+    server.TICKETS._open.clear()
+    att = put(s, PICTURE)
     out, _ = a.files(get=att)
-    check("read: no file name in the command",
-          "id" not in out["command"].replace(out["url"], "") and "rm" not in out["command"])
     check("read: no key in the answer", a.h["Authorization"][7:] not in json.dumps(out))
     url, count = out["url"].split("example.org", 1)[1], len(names(s))
     check("read: nothing can be sent to it", request("PUT", url, b"x")[0] == 404 and len(names(s)) == count)
@@ -337,6 +352,9 @@ def reading(s, a):
         code = fetch(url, method=m)[0]
         check(f"read: {m} does nothing", code in (404, 405), code)
     check("read: from another address it does not work", fetch(url, ip=OTHER)[0] == 403)
+    setup(s, link_any_ip=True)
+    check("...also when the owner allows that for uploads", fetch(url, ip=OTHER)[0] == 403)
+    setup(s)
     code, data, h = fetch(url)
     check("read: none of that used it up, and the file is whole", code == 200 and data == PICTURE, code)
     check("read: it works once", fetch(url)[0] == 404)
@@ -385,17 +403,19 @@ def reading(s, a):
     # Who does not read must not keep the file in memory, nor the place
     big = put(s, os.urandom(1_000_000) * 20)
     was, transfer.DEADLINE = transfer.DEADLINE, 2
-    ends, lazy = [link(big) for _ in range(transfer.AT_ONCE)], []
+    other = Agent(s.add_agent("desktop", {"shared": "rw"}))
+    ends, lazy = [link(big) for _ in range(transfer.AT_ONCE_EACH)], []
     try:
         for u in ends:
             c = socket.create_connection(("127.0.0.1", PORT), timeout=20)
             c.sendall(f"GET {u} HTTP/1.1\r\nHost: memory.example.org\r\nX-Forwarded-For: {LAPTOP}\r\n\r\n".encode())
             lazy.append(c)
-        check("read: two who do not read hold the places", until(lambda: FILES._running == transfer.AT_ONCE))
+        check("read: two who do not read hold the places", until(lambda: len(FILES._running) == transfer.AT_ONCE_EACH))
         url = link(att)
-        check("...the next has to wait", fetch(url)[0] == 503)
+        check("...the next of this agent has to wait", fetch(url)[0] == 503)
+        check("...another agent does not", request("PUT", other.link(), b"x")[0] == 201)
         check("...and the server answers", request("GET", "/healthz")[0] == 200)
-        check("read: they are cut off", until(lambda: FILES._running == 0))
+        check("read: they are cut off", until(lambda: not FILES._running))
         total = 0
         while chunk := lazy[0].recv(1_000_000):
             total += len(chunk)
@@ -407,7 +427,18 @@ def reading(s, a):
     url = link(big)
     raw(f"GET {url} HTTP/1.1\nHost: memory.example.org\nX-Forwarded-For: {LAPTOP}\n", wait=False)
     check("read: broken off, the link is used up and the place free",
-          until(lambda: fetch(url)[0] == 404) and until(lambda: FILES._running == 0))
+          until(lambda: server.TICKETS.look(url.rsplit("/", 1)[1]) is None) and until(lambda: not FILES._running))
+
+    s.write(content="x", description="x", agent="user", namespace="shared", name="moving")
+    gone = put(s, PICTURE, name="moving")
+    url = link(gone, name="moving")
+    s.move_attachments("shared", "moving", "private", "rec")
+    check("read: the file moved to where the agent may not read", fetch(url)[0] == 404)
+
+    def no(*a, **k):
+        raise AssertionError("decrypted")
+    with mock.patch.object(s, "attachment", no):
+        check("read: a large file is not decrypted to make a link", a.files(get=big)[0])
 
     url = link(att)
     a = Agent(s.rotate_key("laptop"))
@@ -434,7 +465,7 @@ def what_the_agent_sees(s, a, tmp):
     s.set_permission("laptop", "private", "none")
     evil = '/tmp/$(id)";`id`;rm -rf ~/{a,b}[1].md'
     out, _ = a.files(add=evil, headers={"X-Forwarded-Host": "evil.example.net", "Forwarded": "host=evil.example.net"})
-    check("no file name in the command", "id" not in out["command"].replace(out["url"], "") and "rm" not in out["command"])
+    check("no file name in the command", out["command"].replace(out["url"], "URL") == 'curl -g -sS -T "FILE" "URL"')
     check("the address is not one a header made up", out["url"].startswith("http://memory.example.org/mcp/files/"), out["url"])
     check("no key in the answer", a.h["Authorization"][7:] not in json.dumps(out))
 
@@ -471,14 +502,17 @@ def what_the_agent_sees(s, a, tmp):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     check("...and the second time says why not", "used already" in r.stdout, r.stdout + r.stderr)
 
-    target = os.path.join(tmp, "my {a,b}[1] picture.png")
-    out, _ = a.files(get=put(s, PICTURE * 50_000))
-    check("the command to fetch is the one tested here", out["command"] == f'curl -f -g -sS -o "FILE" "{out["url"]}"')
-    cmd = [curl, "-f", "-g", "-sS", "-o", target, out["url"]]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    setup(s, public_url=f"http://127.0.0.1:{PORT}")
+    a = Agent(s.rotate_key("laptop"), ip="127.0.0.1")  # curl comes from here
+    att = put(s, PICTURE * 50_000)
+    target = os.path.join(tmp, att + ".png")
+    out, _ = a.files(get=att)
+    cmd = shlex.split(out["command"])
+    cmd[0] = curl
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, cwd=tmp)
     with open(target, "rb") as fh:
         check("curl fetches the file", fh.read() == PICTURE * 50_000, r.stderr)
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, cwd=tmp)
     with open(target, "rb") as fh:
         check("...and the second time fails and leaves the file alone",
               r.returncode and "404" in r.stderr and fh.read() == PICTURE * 50_000, r.stderr)

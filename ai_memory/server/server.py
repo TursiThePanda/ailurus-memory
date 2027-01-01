@@ -40,7 +40,8 @@ from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.features import usage
 from ai_memory.core import paths
-from ai_memory.core.store import DamagedRecord, SecureStore, lf, rev, slugify
+from ai_memory.core.store import (DamagedRecord, SecureStore, clean_filename, lf, rev,
+                                  slugify)
 from ai_memory.core.unlock import get_passphrase
 
 DB = str(paths.db_path())
@@ -823,12 +824,9 @@ def _attachment_get(namespace: str, name: str, attachment_id: str,
     if save_to and _elsewhere():
         raise ValueError("save_to is a path on the memory's server, so it can only be used "
                          "by an agent running there; leave it out")
-    meta, data = STORE.attachment(namespace, name, attachment_id, agent=_viewer())
     if _elsewhere():
-        text = _attachment_text(data)
-        if text is not None:
-            return {**meta, "text": text}
-        return {**meta, **_link(transfer.fetch_link, namespace, name, attachment=meta["id"])}
+        return _attachment_sent(namespace, name, attachment_id)
+    meta, data = STORE.attachment(namespace, name, attachment_id, agent=_viewer())
     if save_to:
         target = os.path.expanduser(save_to)
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
@@ -837,10 +835,26 @@ def _attachment_get(namespace: str, name: str, attachment_id: str,
     else:
         clean_attachment_copies()
         target = os.path.join(ATTACHMENT_OUT,
-                              f"{attachment_id}-{os.path.basename(meta['filename'])}")
+                              f"{attachment_id}-{clean_filename(meta['filename'])}")
         os.makedirs(ATTACHMENT_OUT, mode=0o700, exist_ok=True)
         _write_private(target, data)
     return {**meta, "path": target}
+
+
+def _attachment_sent(namespace: str, name: str, attachment_id: str) -> dict:
+    """For an agent on another computer: a short text in the answer, else a link."""
+    meta = next((m for m in STORE.attachments(namespace, name, agent=_viewer())
+                 if m["id"] == attachment_id), None)
+    if meta is None:
+        raise FileNotFoundError(f"no attachment {attachment_id} on {namespace}/{name}")
+    # A character has at most 4 bytes: what is larger is not decrypted just to be refused
+    if meta["bytes"] <= 4 * MAX_ATTACHMENT_TEXT + 3:
+        text = _attachment_text(STORE.attachment(namespace, name, attachment_id,
+                                                 agent=_viewer())[1])
+        if text is not None:
+            return {**meta, "text": text}
+    return {**meta, **_link(transfer.fetch_link, namespace, name, attachment=attachment_id,
+                            filename=meta["filename"])}
 
 
 def _attachment_text(data: bytes) -> str | None:
