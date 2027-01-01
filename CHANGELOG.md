@@ -6,14 +6,16 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+## [1.14.0] — 2027-01-01
+
 ### Security
 - The admin web behind a reverse proxy on the SAME machine was open to every visitor of that
   proxy: the connection comes from 127.0.0.1, and that got in before the list of allowed
   addresses was looked at. The master passphrase was still needed. The list now applies to
   them. If the proxy is not among the trusted proxies, the admin web refuses and says what to
-  set. A proxy that sends no forwarding header at all cannot be recognised: check that yours sends
-  `X-Forwarded-For` (nginx does not by itself). A memory without a proxy, or with one on another machine,
-  was not affected. The list of addresses for MCP had the same gap.
+  set. A proxy that sends no forwarding header at all cannot be recognised: check that yours
+  sends `X-Forwarded-For` (nginx does not by itself). A memory without a proxy, or with one on
+  another machine, was not affected. The list of addresses for MCP had the same gap.
 - An agent counted as running on the memory's own machine, and could attach and overwrite files
   by path, when it came through a tunnel or a proxy that adds no forwarding header. Paths are
   now accepted by themselves only while nothing but that machine can connect. For any other
