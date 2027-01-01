@@ -250,8 +250,10 @@ By default the app listens on localhost only. Everything about who can reach it 
 
 - **bind address and port** (default `127.0.0.1:8080`) and the **allowed host names** the app answers to;
 - **MCP IP allow-list** — optional; the MCP endpoint is protected by agent tokens anyway;
-- **admin IP allow-list** — mandatory; the default is localhost plus the private ranges, and the machine itself always gets in;
-- **trusted proxies**, for running behind a reverse proxy;
+- **admin IP allow-list** — mandatory; the default is localhost plus the private ranges, and the machine itself always gets in, as long as no proxy stands in between;
+- **trusted proxies**, for running behind a reverse proxy, also one on the same machine (`127.0.0.1`);
+- **public address**, where agents on other computers reach the memory (see [Attachments](#attachments));
+- whether **agents on this machine may name files by path**;
 - the **`?key=` switch** (a key in the URL, for clients like LM Studio that cannot send a header): off for a new memory, kept on for an existing one.
 
 The environment variables `AI_MEMORY_HOST`, `AI_MEMORY_PORT`, `AI_MEMORY_ALLOWED_HOSTS`, `AI_MEMORY_ADMIN_ALLOW`, `AI_MEMORY_MCP_ALLOW`, `AI_MEMORY_TRUSTED_PROXIES`, `AI_MEMORY_TLS` (`off`, `self-signed` or `custom`) and `AI_MEMORY_KEY_IN_QUERY` only **seed** these settings on the first start; afterwards the admin web owns them. If a bad allow-list locks you out, `ai-memory network reset` restores localhost-only without TLS.
@@ -295,7 +297,7 @@ This is deliberately a user-only control: `share` can only be set through the ad
 
 | tool | what it does |
 |---|---|
-| `memory_attachments` | What is attached to a record. `add="/path"` attaches a file, `get="id"` writes one to disk and returns the path, `remove="id"` deletes it. Never the bytes themselves. |
+| `memory_attachments` | What is attached to a record. `add="/path"` attaches a file, `get="id"` writes one to disk and returns the path, `remove="id"` deletes it. From another computer `add` answers with a one-time upload link and `get` with the text of a text file. |
 
 
 **Looking back, and hygiene**
@@ -495,8 +497,8 @@ A record can carry files — a wiring diagram, a photo of the finished case, a s
 
 ```
 memory_attachments(namespace, name)                                  # metadata only, no bytes
-memory_attachments(namespace, name, add="/path", description="...")  # from a local path
-memory_attachments(namespace, name, get="id")                        # writes it out, returns the PATH
+memory_attachments(namespace, name, add="/path", description="...")  # from a local path; from another computer: a link
+memory_attachments(namespace, name, get="id")                        # writes it out, returns the PATH; from another computer: the text
 memory_attachments(namespace, name, remove="id")
 ```
 
@@ -506,14 +508,16 @@ memory_attachments(namespace, name, remove="id")
 
 In the admin web each record has an Attachments panel: upload, download, delete, with images previewed inline.
 
-Three decisions worth knowing:
+Decisions worth knowing:
 
-- **Paths are on the computer that runs the memory.** An agent on that computer can attach any file it names. An agent connecting from another one can attach only files from the `inbox` folder inside the attachments folder (Settings, Installation, shows where that is) and cannot choose where an attachment is written. To add a file from your own computer, use the record's page in the admin web.
-- **Agents get a path, never the bytes.** An image base64-encoded into a conversation can cost more context than every record in the store put together, and usually the agent only needs to know the file exists. `memory_attachments(get=...)` writes it to `~/.cache/ai-memory/attachments` and hands back the path. That copy is not encrypted, so only the account running the memory can read it, and it is removed after a day (at the next start or the next read-out).
+- **An agent on another computer sends its file over a one-time link.** `memory_attachments(add=...)` then attaches nothing yet: it answers with a link and a `curl` command, and the agent runs it with the path of its file. The link works once, for 10 minutes, for that one record, and only from the IP address the agent has. It is used up as soon as a transfer starts, also when the transfer breaks off; the agent then asks for a new one. What the agent may do is checked again when the file arrives, and a new key for the agent makes its links void. The API key is not part of the link or the command. With a self-signed certificate `curl` needs `--cacert` and the certificate.
+- **The link starts with the public address** (Settings, Network and access). Left empty, it is the name the agent used, if it is allowed. Behind a proxy that replaces the `Host` header the memory takes the only allowed host name, and asks for the public address when there is none or more than one.
+- **Paths are on the computer that runs the memory, and only an agent there may name them.** It can attach any file the server can reach and choose where an attachment is written. Whether an agent is there can only be told from its connection, and a tunnel or a proxy that adds no `X-Forwarded-For` looks the same. So this is on by itself only while nothing but that computer can connect: bound to localhost, no trusted proxy, no allowed host name. In any other setup such an agent gets a link too, unless you allow paths in Settings, Network and access. An agent elsewhere can still attach a file you put into the `inbox` folder inside the attachments folder on the server (Settings, Installation, shows where that is), by naming it `inbox/file.pdf`.
+- **Agents get a path, or plain text, never the bytes.** An image base64-encoded into a conversation can cost more context than every record in the store put together, and usually the agent only needs to know the file exists. `memory_attachments(get=...)` writes it to `~/.cache/ai-memory/attachments` and hands back the path. That copy is not encrypted, so only the account running the memory can read it, and it is removed after a day (at the next start or the next read-out). An agent on another computer has no use for that path: it gets the text of a text file up to 100,000 characters in the answer, and no copy is written. Any other file you can download in the admin web.
 - **Attachments inherit the record's visibility.** There is no separate ACL: a file that outlived its record's `share` restriction, or the record's deletion, would be a hole in the per-record permissions. Deleting a record deletes its files; **a move re-points them first**, or promoting a record to `shared` would silently throw its diagram away.
 - **Downloads are always `Content-Disposition: attachment` with `nosniff`.** An attachment is arbitrary user-supplied content; rendering an uploaded `.html` or `.svg` inline would run script in the admin session's origin.
 
-Default cap is 25 MB per file (`AI_MEMORY_MAX_ATTACHMENT_MB`). Remember the store is copied whole by every backup, 14 copies deep, over SMB — a few hundred MB of photos is fine, a video library is not.
+Default cap is 25 MB per file (`AI_MEMORY_MAX_ATTACHMENT_MB`), for agents and for the admin web. Remember the store is copied whole by every backup, 14 copies deep, over SMB — a few hundred MB of photos is fine, a video library is not.
 
 ## Backup
 

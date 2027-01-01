@@ -18,6 +18,7 @@ import re
 import sqlite3
 import sys
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -64,6 +65,25 @@ def rev(content: str | None) -> str:
 def lf(text: str) -> str:
     """Line ends as every record holds them. A browser sends a form with CR LF."""
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+_DEVICES = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?", re.IGNORECASE)
+
+
+def clean_filename(name: str) -> str:
+    """The name an attachment is kept under. It comes from somebody else and ends up on the
+    disks of others: the last part only, by the rules of every system, without characters
+    that cannot be seen or that Windows refuses, and short enough for any file system."""
+    name = re.split(r"[\\/]", name or "")[-1]
+    name = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+    name = re.sub(r'[<>:"|?*]', "_", name).strip().lstrip("-").rstrip(". ")
+    if _DEVICES.fullmatch(name):
+        name = "_" + name
+    stem, ext = os.path.splitext(name)
+    ext = ext if len(ext.encode()) <= 20 else ""
+    while len((stem + ext).encode()) > 180:
+        stem = stem[:-1]
+    return stem + ext or "file"
 
 
 def slugify(text: str) -> str:
@@ -699,6 +719,7 @@ class SecureStore:
         """Attach a file to a record. Returns its metadata (never the bytes)."""
         import hashlib
         import secrets as _secrets
+        filename = clean_filename(filename)
         with self._lock:
             self._owner_or_raise(namespace, name, agent, _trusted)
             meta = {"id": _secrets.token_hex(8), "filename": filename, "mime": mime,
@@ -1552,6 +1573,12 @@ class SecureStore:
         idx = self.cipher.blind_index("key:" + key)
         with self._lock:
             row = self.db.execute("SELECT name FROM agents WHERE key_idx=?", (idx,)).fetchone()
+        return row[0] if row else None
+
+    def key_of(self, agent: str) -> str | None:
+        """Tells one key of an agent from the next (the blind index, not the key)."""
+        with self._lock:
+            row = self.db.execute("SELECT key_idx FROM agents WHERE name=?", (agent,)).fetchone()
         return row[0] if row else None
 
     def list_agents(self) -> list[dict]:

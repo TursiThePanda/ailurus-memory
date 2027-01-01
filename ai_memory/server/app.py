@@ -67,8 +67,8 @@ class Gate:
                                "Host not allowed. Add it under Settings -> Network.")
 
         is_mcp = path == "/mcp" or path.startswith("/mcp/")
-        why = (netconf.mcp_refusal(cfg, client) if is_mcp
-               else netconf.admin_refusal(cfg, peer, client))
+        why = (netconf.mcp_refusal(cfg, client, headers) if is_mcp
+               else netconf.admin_refusal(cfg, peer, client, headers))
         if why:
             return await _deny(scope, receive, send, 403, why)
 
@@ -108,7 +108,7 @@ def build(store):
     from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
     from mcp.server.transport_security import TransportSecuritySettings
 
-    from ai_memory.server import server
+    from ai_memory.server import server, transfer
     from ai_memory.web import webapp
     server.STORE = store
     server.MODE_HTTP = True
@@ -119,6 +119,8 @@ def build(store):
         enable_dns_rebinding_protection=False))
     sm = server.mcp.session_manager
     mcp_endpoint = server.BearerAuthMiddleware(StreamableHTTPASGIApp(sm), store)
+
+    transfers = transfer.Endpoint(store, server.TICKETS)
 
     async def healthz(_request):
         # Reaching this code means the store is unlocked: nothing listens before that.
@@ -132,6 +134,7 @@ def build(store):
     inner = Starlette(routes=[
         Route("/healthz", healthz),
         Route("/mcp", mcp_endpoint, methods=["GET", "POST", "DELETE"]),
+        Route(transfer.PATH + "{ticket}", transfers.upload, methods=["PUT"]),
         Mount("/", app=webapp.make_app(store)),
     ], lifespan=lifespan)
     return Gate(inner, store)

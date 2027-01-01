@@ -524,6 +524,19 @@ CS = {
     "none": "žádná",
     "Only from these addresses is X-Forwarded-For believed -- set it to your reverse proxy, or every client looks like the proxy.":
         "Jen od těchto adres se věří hlavičce X-Forwarded-For -- nastav sem svou reverse proxy, jinak budou všichni klienti vypadat jako ona.",
+    "Public address": "Veřejná adresa",
+    "The address agents on other computers reach this memory at. An agent that adds a file gets a one-time link, and the link starts with it. Empty: the name the agent used.":
+        "Adresa, na které se k této paměti připojují agenti z jiných počítačů. Agent, který přidává soubor, dostane jednorázový odkaz a ten touto adresou začíná. Prázdné: jméno, které použil agent.",
+    "Accept an upload link from another IP address than the agent has":
+        "Přijmout odkaz k nahrání i z jiné IP adresy, než má agent",
+    "Only if the agent and the commands it runs reach this memory from different addresses. Whoever gets hold of an unused link could then send a file with it from anywhere.":
+        "Jen pokud agent a příkazy, které spouští, přicházejí k této paměti z různých adres. Kdo by získal nepoužitý odkaz, mohl by s ním pak poslat soubor odkudkoli.",
+    "Agents on this machine may name files by path": "Agenti na tomto počítači smějí zadávat soubory cestou",
+    "Such an agent can attach and overwrite any file this server can reach. An agent that comes through a tunnel, or a proxy that adds no X-Forwarded-For, looks as if it were on this machine: then choose no. Automatic is yes only while nothing but this machine can connect.":
+        "Takový agent může přiložit a přepsat jakýkoli soubor, na který tento server dosáhne. Agent, který přichází tunelem nebo přes proxy bez hlavičky X-Forwarded-For, vypadá, jako by byl na tomto počítači: pak zvol ne. Automaticky znamená ano jen tehdy, když se nemůže připojit nikdo jiný než tento počítač.",
+    "Automatic (now: {state})": "Automaticky (teď: {state})",
+    "yes": "ano",
+    "no": "ne",
     "Accept the agent key in the URL (?key=)": "Přijímat klíč agenta v URL (?key=)",
     "Only for clients that cannot send an Authorization header (LM Studio). The key then shows up in proxy logs.":
         "Jen pro klienty, kteří neumí poslat hlavičku Authorization (LM Studio). Klíč se pak objevuje v logu proxy.",

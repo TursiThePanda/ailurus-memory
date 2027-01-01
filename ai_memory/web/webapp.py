@@ -56,7 +56,7 @@ from ai_memory.features.sections import FULL_READ_LIMIT
 from ai_memory.features import updates
 from ai_memory.features import upkeep
 from ai_memory.features import usage
-from ai_memory.server import netconf
+from ai_memory.server import netconf, transfer
 from ai_memory.web.i18n import DEFAULT_LANG, LANGS, get_lang, set_lang, t
 from ai_memory.core import paths
 from ai_memory.core.store import PERMS, SecureStore, _safe, lf, slugify
@@ -1665,6 +1665,10 @@ async def attachment_download(request: Request):
 async def attachment_upload(request: Request):
     if not authed(request):
         return RedirectResponse("/login", 303)
+    limit = transfer.max_bytes()
+    declared = request.headers.get("content-length", "")
+    if declared.isascii() and declared.isdigit() and int(declared) > limit + 1024 * 1024:
+        return _err(t("The file is too large."), "/memories")
     form = await request.form()
     if not await check_csrf(request, form):
         return _err(t("Invalid request (CSRF)."), "/memories")
@@ -1672,9 +1676,12 @@ async def attachment_upload(request: Request):
     upload = form.get("file")
     if upload is None or not getattr(upload, "filename", ""):
         return _err(t("No file chosen."), f"/memory?ns={quote_plus(ns)}&name={quote_plus(name)}")
-    data = await upload.read()
+    data = await upload.read(limit + 1)
+    if len(data) > limit:
+        return _err(t("The file is too large."),
+                    f"/memory?ns={quote_plus(ns)}&name={quote_plus(name)}")
     try:
-        STORE.attach(ns, name, data=data, filename=os.path.basename(upload.filename),
+        STORE.attach(ns, name, data=data, filename=upload.filename,
                      agent="user", mime=upload.content_type or "application/octet-stream",
                      description=form.get("description", "").strip(), _trusted=True)
     except Exception as e:
@@ -3327,6 +3334,12 @@ def _network_section(request: Request) -> str:
     via = (t("through the trusted proxy {p}").format(p=peer) if proxied
            else t("directly, no proxy"))
     j = lambda xs: ", ".join(xs)  # noqa: E731
+    chosen = {None: "auto", True: "yes", False: "no"}[cfg["local_paths"]]
+    auto = t("yes") if netconf.local_paths({**cfg, "local_paths": None}) else t("no")
+    paths_opts = "".join(
+        f"<option value={v}{' selected' if v == chosen else ''}>{esc(label)}</option>"
+        for v, label in (("auto", t("Automatic (now: {state})").format(state=auto)),
+                         ("yes", t("yes")), ("no", t("no"))))
     return (
         f"<h3 id=network>{esc(t('Network and access'))}</h3>"
         f"<p class=muted>{esc(t('Your request came from'))} <code>{esc(who)}</code> "
@@ -3350,6 +3363,17 @@ def _network_section(request: Request) -> str:
         f"<input name=trusted_proxies value='{esc(j(cfg['trusted_proxies']))}'"
         f" placeholder='{esc(t('none'))}'>"
         f"<p class=muted>{esc(t('Only from these addresses is X-Forwarded-For believed -- set it to your reverse proxy, or every client looks like the proxy.'))}</p>"
+        f"<label>{esc(t('Public address'))}</label>"
+        f"<input name=public_url value='{esc(cfg['public_url'])}'"
+        f" placeholder='https://memory.example.org'>"
+        f"<p class=muted>{esc(t('The address agents on other computers reach this memory at. An agent that adds a file gets a one-time link, and the link starts with it. Empty: the name the agent used.'))}</p>"
+        f"<label class=switch><input type=checkbox name=link_any_ip value=1"
+        f"{' checked' if cfg['link_any_ip'] else ''}> "
+        f"{esc(t('Accept an upload link from another IP address than the agent has'))}</label>"
+        f"<p class=muted>{esc(t('Only if the agent and the commands it runs reach this memory from different addresses. Whoever gets hold of an unused link could then send a file with it from anywhere.'))}</p>"
+        f"<label>{esc(t('Agents on this machine may name files by path'))}</label>"
+        f"<select name=local_paths>{paths_opts}</select>"
+        f"<p class=muted>{esc(t('Such an agent can attach and overwrite any file this server can reach. An agent that comes through a tunnel, or a proxy that adds no X-Forwarded-For, looks as if it were on this machine: then choose no. Automatic is yes only while nothing but this machine can connect.'))}</p>"
         f"<label class=switch><input type=checkbox name=key_in_query value=1"
         f"{' checked' if cfg['key_in_query'] else ''}> "
         f"{esc(t('Accept the agent key in the URL (?key=)'))}</label>"
@@ -3406,7 +3430,10 @@ async def save_network(request: Request):
             mcp_allow=netconf.parse_networks(form.get("mcp_allow", "")),
             admin_allow=admin, admin_allow_default=False,
             trusted_proxies=netconf.parse_networks(form.get("trusted_proxies", "")),
-            key_in_query=bool(form.get("key_in_query")))
+            key_in_query=bool(form.get("key_in_query")),
+            public_url=netconf.parse_public_url(form.get("public_url")),
+            link_any_ip=bool(form.get("link_any_ip")),
+            local_paths={"yes": True, "no": False}.get(form.get("local_paths")))
     except ValueError as e:
         return _err(str(e), "/settings#network")
     netconf.save(STORE, **changes)

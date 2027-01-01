@@ -24,12 +24,14 @@ the setting in the web dead in exactly the case it was built for (Docker sets th
 CLIENT ADDRESSES: the socket peer is the truth. X-Forwarded-For / X-Forwarded-Proto
 are believed ONLY when the peer is a configured trusted proxy -- otherwise any client
 could claim to be 127.0.0.1. The localhost exemption for the admin is decided on the
-real socket peer, never on a forwarded address.
+real socket peer, never on a forwarded address, and only when nothing stands in between:
+behind a proxy on the same machine EVERY visitor has the peer 127.0.0.1.
 """
 from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -67,6 +69,19 @@ def parse_networks(items) -> list[str]:
     return out
 
 
+_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?",
+                   re.IGNORECASE)
+
+
+def parse_public_url(value: str | None) -> str:
+    """An origin and nothing else: it goes into links that agents send files to."""
+    url = (value or "").strip().rstrip("/")
+    scheme, _, host = url.partition("://")
+    if url and (scheme.lower() not in ("http", "https") or not _HOST.fullmatch(host)):
+        raise ValueError(f"not an address like https://memory.example.org: {value!r}")
+    return url
+
+
 def parse_hosts(items) -> list[str]:
     out = []
     for item in (_split(items) if isinstance(items, str) else items):
@@ -81,7 +96,12 @@ def defaults() -> dict:
     return {"schema": SCHEMA, "bind": LOCAL, "port": DEFAULT_PORT,
             "allowed_hosts": [], "mcp_allow": [], "admin_allow": list(PRIVATE),
             "admin_allow_default": True, "trusted_proxies": [], "tls": "off",
-            "key_in_query": False}
+            "key_in_query": False,
+            # agents on this machine may name files by path; None = see local_paths()
+            "local_paths": None,
+            # where agents reach this memory, for the links it hands out; "" = work it out
+            "public_url": "",
+            "link_any_ip": False}
 
 
 def _seed(old: dict, new_store: bool) -> dict:
@@ -220,6 +240,49 @@ def resolve_client(cfg: dict, peer: str | None, headers: dict) -> tuple[str | No
     return client, proto, True
 
 
+def forwarded(headers: dict | None) -> bool:
+    """A proxy stands in between, also one nobody configured as trusted. `headers` has
+    lower-case names."""
+    return any(k.startswith("x-forwarded-") or k in ("forwarded", "x-real-ip", "via")
+               for k in headers or ())
+
+
+def local_paths(cfg: dict) -> bool:
+    """May an agent on this machine name files by path?
+
+    "On this machine" can only be told from the connection: loopback and no forwarding
+    header. A tunnel, or a proxy that adds no header, looks exactly the same, and then an
+    agent anywhere could read and write what this server's account can. So unless the
+    owner decided, it is on only while the memory is set up for this machine alone."""
+    if cfg.get("local_paths") is not None:
+        return bool(cfg["local_paths"])
+    return is_loopback(cfg.get("bind")) and not (cfg.get("trusted_proxies")
+                                                 or cfg.get("allowed_hosts"))
+
+
+def link_base(cfg: dict, *, scheme: str, host: str | None, client: str | None,
+              proxied: bool, fwd: bool) -> str:
+    """The address for a link handed to an agent: what the owner set, or the allowed name
+    the agent used. X-Forwarded-Host is not read: whoever can set it would choose where
+    the agent sends its file."""
+    if cfg.get("public_url"):
+        return cfg["public_url"]
+    host = (host or "").strip()
+    if _HOST.fullmatch(host) and host_allowed(cfg, host):
+        name = host[1:host.index("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
+        here = name.lower() == "localhost" or is_loopback(name)
+        if not here or (is_loopback(client) and not fwd):
+            return f"{scheme}://{host}"
+    if proxied:  # the proxy replaced the name; with one allowed name it can only be that
+        names = [h for h in cfg.get("allowed_hosts", [])
+                 if h != "localhost" and not is_loopback(h)]
+        if len(names) == 1 and _HOST.fullmatch(names[0]):
+            return f"{scheme}://{names[0]}"
+    raise ValueError("the memory does not know the address you reach it at, so it cannot give "
+                     "you a link. The user can fill it in: admin web, Settings, Network and "
+                     "access, Public address.")
+
+
 def host_allowed(cfg: dict, host_header: str | None) -> bool:
     """DNS-rebinding guard, for the admin AND for MCP. Loopback names are always fine;
     anything else must be listed. An empty list means "only this machine's names" --
@@ -262,10 +325,18 @@ def container_gateway() -> str | None:
     return None
 
 
-def admin_refusal(cfg: dict, socket_peer: str | None, client: str | None) -> str | None:
+def admin_refusal(cfg: dict, socket_peer: str | None, client: str | None,
+                  headers: dict | None = None) -> str | None:
     """Why the admin web refuses this client, or None if it may come in."""
     if is_loopback(socket_peer):
-        return None  # this machine, always -- the way back in after a bad allow-list
+        if not forwarded(headers):
+            return None  # this machine, always -- the way back in after a bad allow-list
+        if not (in_networks(socket_peer, cfg.get("trusted_proxies", []))
+                and (headers or {}).get("x-forwarded-for")):
+            return ("This request came through a proxy on the memory's own machine, so your "
+                    "real address is unknown. Open the admin web on that machine directly "
+                    "(http://127.0.0.1 and the port, also through an SSH tunnel) and add "
+                    "127.0.0.1 to the trusted proxies. The proxy has to send X-Forwarded-For.")
     if cfg.get("admin_allow_default") and not cfg.get("trusted_proxies"):
         gw = container_gateway()
         if gw and socket_peer and _ip(socket_peer) == _ip(gw):
@@ -277,9 +348,10 @@ def admin_refusal(cfg: dict, socket_peer: str | None, client: str | None) -> str
     return None
 
 
-def mcp_refusal(cfg: dict, client: str | None) -> str | None:
+def mcp_refusal(cfg: dict, client: str | None, headers: dict | None = None) -> str | None:
     allow = cfg.get("mcp_allow", [])
-    if allow and not in_networks(client, allow) and not is_loopback(client):
+    if (allow and not in_networks(client, allow)
+            and not (is_loopback(client) and not forwarded(headers))):
         return f"MCP is not open to {client}."
     return None
 

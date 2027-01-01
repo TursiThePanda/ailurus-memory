@@ -494,6 +494,19 @@ TEXTS = {
     "none": "brak",
     "Only from these addresses is X-Forwarded-For believed -- set it to your reverse proxy, or every client looks like the proxy.":
         "Nagłówek X-Forwarded-For jest uznawany tylko z tych adresów -- wpisz tu swoje reverse proxy, inaczej każdy klient będzie wyglądał jak to proxy.",
+    "Public address": "Adres publiczny",
+    "The address agents on other computers reach this memory at. An agent that adds a file gets a one-time link, and the link starts with it. Empty: the name the agent used.":
+        "Adres, pod którym agenci z innych komputerów łączą się z tą pamięcią. Agent, który dodaje plik, dostaje jednorazowy link i ten link zaczyna się od tego adresu. Puste: nazwa, której użył agent.",
+    "Accept an upload link from another IP address than the agent has":
+        "Przyjmuj link do wysłania pliku także z innego adresu IP niż adres agenta",
+    "Only if the agent and the commands it runs reach this memory from different addresses. Whoever gets hold of an unused link could then send a file with it from anywhere.":
+        "Tylko jeśli agent i polecenia, które uruchamia, łączą się z tą pamięcią z różnych adresów. Kto zdobędzie nieużyty link, mógłby wtedy wysłać nim plik z dowolnego miejsca.",
+    "Agents on this machine may name files by path": "Agenci na tym komputerze mogą wskazywać pliki ścieżką",
+    "Such an agent can attach and overwrite any file this server can reach. An agent that comes through a tunnel, or a proxy that adds no X-Forwarded-For, looks as if it were on this machine: then choose no. Automatic is yes only while nothing but this machine can connect.":
+        "Taki agent może załączyć i nadpisać każdy plik dostępny dla tego serwera. Agent, który przychodzi tunelem albo przez proxy bez nagłówka X-Forwarded-For, wygląda, jakby był na tym komputerze: wtedy wybierz nie. Automatycznie oznacza tak tylko wtedy, gdy nikt poza tym komputerem nie może się połączyć.",
+    "Automatic (now: {state})": "Automatycznie (teraz: {state})",
+    "yes": "tak",
+    "no": "nie",
     "Accept the agent key in the URL (?key=)": "Akceptuj klucz agenta w adresie URL (?key=)",
     "Only for clients that cannot send an Authorization header (LM Studio). The key then shows up in proxy logs.":
         "Tylko dla klientów, którzy nie potrafią wysłać nagłówka Authorization (LM Studio). Klucz pojawia się wtedy w logach proxy.",

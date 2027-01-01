@@ -103,7 +103,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         except ValueError as e:
             assert "open-tag" in str(e) and "hidden-tag" not in str(e)
 
-        # attachments: from another machine only the inbox, and no choice of target
+        # attachments: from another machine no path on this one but the inbox, and no
+        # choice of target (the upload link it gets instead: test_transfer.py)
         out = server.ATTACHMENT_OUT = os.path.join(tmp, "att")
         try:
             server._attach("notes", "j", "nothing.txt")
@@ -121,21 +122,21 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             paths.append("link")
         except OSError:
             pass  # Windows without the right to make links
-        for path in paths:
+        for path in paths + ["inbox/../../key", "inbox/link", "ok.txt"]:
             try:
                 server._attach("notes", "j", path)
                 raise SystemExit(f"attached from outside the inbox: {path}")
             except ValueError:
                 pass
-        meta = server._attach("notes", "j", "ok.txt")
+        meta = server._attach("notes", "j", "inbox/ok.txt")
         try:
             server._attachment_get("notes", "j", meta["id"], save_to=victim)
             raise SystemExit("save_to was accepted from another machine")
         except ValueError:
             pass
         assert open(victim).read() == "untouched"
-        got = server._attachment_get("notes", "j", meta["id"])["path"]
-        assert os.path.dirname(got) == out and open(got).read() == "fine"
+        got = server._attachment_get("notes", "j", meta["id"])
+        assert got["text"] == "fine" and "path" not in got
         here = server.from_this_machine.set(True)
         try:
             server._attach("notes", "j", key)

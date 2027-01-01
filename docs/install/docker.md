@@ -250,8 +250,12 @@ TLS:
 
 - set TLS to off (`AI_MEMORY_TLS=off` on the first start, or in the admin web), and let
   the app listen only on loopback or on the proxy's network;
-- add the proxy's address to the trusted proxies, or every client will look like the
-  proxy;
+- add the proxy's address to the trusted proxies (`127.0.0.1` for a proxy on the same
+  machine), or every client will look like the proxy. The admin web refuses visitors of a
+  proxy on the same machine until you do;
+- the proxy must send `X-Forwarded-For` (Caddy and Traefik do, nginx needs
+  `proxy_set_header X-Forwarded-For $remote_addr;`). Without it a proxy on the same
+  machine cannot be told from you sitting at it, and its visitors reach the admin login;
 - the proxy must pass the original `Host` header (or the name it uses must be in the
   allowed host names).
 

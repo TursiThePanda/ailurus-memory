@@ -6,7 +6,38 @@ private repository; their entries are summaries of its history.
 
 ## [Unreleased]
 
+### Security
+- The admin web behind a reverse proxy on the SAME machine was open to every visitor of that
+  proxy: the connection comes from 127.0.0.1, and that got in before the list of allowed
+  addresses was looked at. The master passphrase was still needed. The list now applies to
+  them. If the proxy is not among the trusted proxies, the admin web refuses and says what to
+  set. A proxy that sends no forwarding header at all cannot be recognised: check that yours sends
+  `X-Forwarded-For` (nginx does not by itself). A memory without a proxy, or with one on another machine,
+  was not affected. The list of addresses for MCP had the same gap.
+- An agent counted as running on the memory's own machine, and could attach and overwrite files
+  by path, when it came through a tunnel or a proxy that adds no forwarding header. Paths are
+  now accepted by themselves only while nothing but that machine can connect. For any other
+  setup there is a switch in Settings, Network and access. **If an agent on the server uses
+  paths and the memory is reachable from the network, turn it on after the update**; without it
+  the agent gets an upload link.
+
+### Added
+- An agent on another computer can attach a file: `memory_attachments(add=...)` answers with a
+  one-time link and the command that sends the file. The link is valid for 10 minutes, for one
+  file and one record, and from the agent's own address. The agent's key is not in it.
+- An agent on another computer can read a text attachment: `get` returns its text, up to
+  100,000 characters, and no longer leaves a decrypted copy on the server for it.
+- Settings, Network and access: the public address those links start with.
+
+### Changed
+- A file in the `inbox` folder on the server is attached as `inbox/file.pdf` or by its full path.
+  A bare `file.pdf` is now a file on the agent's own computer.
+- The names of new attachments are cleaned: no path, no invisible characters, none that Windows
+  refuses.
+
 ### Fixed
+- The upload form of the admin web keeps to the size limit for attachments
+  (`AI_MEMORY_MAX_ATTACHMENT_MB`, 25 MB). It took a file of any size.
 - An attachment with a letter outside Latin-1 in its name, such as "ř", can be downloaded from the
   admin web. It ended in an error 500.
 - The folders beside the list of records show an arrow instead of "b8".

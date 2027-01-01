@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 import time
+from unittest import mock
 
 # safety copies go to the data folder: a test must never touch the real one
 os.environ["AI_MEMORY_DATA_DIR"] = tempfile.mkdtemp()
@@ -414,13 +415,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert r.headers.get("x-content-type-options") == "nosniff"
 
     # A header is Latin-1 only, so a name with "ř" ended in a 500. A quote or a line break
-    # in a name must not reach the header as it is.
+    # in a name must not reach the header as it is. Names are cleaned when a file is stored
+    # now; those of older versions are not.
     for given, plain, full in (
             ("příloha č. 1.txt", "p__loha _. 1.txt", "p%C5%99%C3%ADloha%20%C4%8D.%201.txt"),
             ('a"; filename="b.txt', "a_; filename=_b.txt", "a%22%3B%20filename%3D%22b.txt"),
             ("a\r\nX-Evil: 1\\.txt", "a__X-Evil: 1_.txt", "a__X-Evil%3A%201%5C.txt")):
-        odd = s.attach("shared", "seed", data=b"odd name", filename=given, agent="user",
-                       _trusted=True)["id"]
+        with mock.patch("ai_memory.core.store.clean_filename", lambda n: n):
+            odd = s.attach("shared", "seed", data=b"odd name", filename=given, agent="user",
+                           _trusted=True)["id"]
         r = TestClient(webapp.app, cookies=c.cookies, raise_server_exceptions=False).get(
             f"/memory/attachment?ns=shared&name=seed&id={odd}")
         assert r.status_code == 200 and r.content == b"odd name", (given, r.status_code)
@@ -434,6 +437,20 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                data={"ns": "shared", "name": "seed"},
                files={"file": ("x.png", b"x", "image/png")}, follow_redirects=False)
     assert "CSRF" in r.text, "an upload without a CSRF token must be refused"
+
+    count = len(s.attachments("shared", "seed"))
+    with mock.patch.object(webapp.transfer, "MAX_ATTACHMENT_MB", 0.001):
+        for size, ok in ((webapp.transfer.max_bytes() + 1, False), (2_000_000, False),
+                         (webapp.transfer.max_bytes(), True)):
+            r = c.post("/memory/attachment/upload",
+                       data={"csrf": csrf_of(c.get("/memory?ns=shared&name=seed").text),
+                             "ns": "shared", "name": "seed"},
+                       files={"file": ("big.bin", b"x" * size, "")}, follow_redirects=False)
+            assert ("too large" in r.text) is not ok, (size, r.status_code)
+    assert len(s.attachments("shared", "seed")) == count + 1, "the limit holds on the web too"
+    s.detach("shared", "seed", next(a["id"] for a in s.attachments("shared", "seed")
+                                    if a["filename"] == "big.bin"), agent="user", _trusted=True)
+    print("attachment size limit OK")
 
     token = csrf_of(c.get("/memory?ns=shared&name=seed").text)
     r = c.post("/memory/attachment/delete",
@@ -463,7 +480,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     # Autostart switch. The handler once called a csrf_ok() that did not exist, so every
     # save was a 500 and no test noticed because none posted the form. The real
     # set_autostart is mocked: a test must not touch systemd or the Startup folder.
-    from unittest import mock
     with mock.patch.object(webapp.cli, "autostart_status",
                            return_value={"service": False, "indicator": None}), \
          mock.patch.object(webapp.cli, "set_autostart") as set_as:
@@ -546,7 +562,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         assert r.status_code == 303
         cfg = webapp.netconf.config(s)
         assert cfg["port"] == 8443 and cfg["admin_allow"] == ["192.168.7.0/24"] \
-            and cfg["trusted_proxies"] == ["10.0.0.1/32"] and cfg["key_in_query"] is False
+            and cfg["trusted_proxies"] == ["10.0.0.1/32"] and cfg["key_in_query"] is False \
+            and cfg["local_paths"] is None and cfg["public_url"] == "" and cfg["link_any_ip"] is False
+        more = {**base, "admin_allow": "192.168.7.0/24", "public_url": "https://m.example.org/",
+                "local_paths": "no"}
+        r = c.post("/settings/network", data={**more, "public_url": "https://m.example.org/x'"})
+        assert "not an address" in r.text and webapp.netconf.config(s)["public_url"] == ""
+        r = c.post("/settings/network", data=more, follow_redirects=False)
+        cfg = webapp.netconf.config(s)
+        assert cfg["public_url"] == "https://m.example.org" and cfg["local_paths"] is False
+        assert "<option value=no selected>" in c.get("/settings").text
         r = c.post("/settings/tls/generate", data={"csrf": tok}, follow_redirects=False)
         assert r.status_code == 303
         from ai_memory.server import tls
