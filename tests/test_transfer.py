@@ -26,7 +26,7 @@ LAPTOP, OTHER = "192.168.7.7", "192.168.7.8"
 
 
 def check(label, ok, detail=""):
-    print(("  ok   " if ok else "  FAIL ") + label + (f"  -- {detail}" if detail and not ok else ""))
+    print(("  ok   " if ok else "  FAIL ") + label + (f"  -- {detail!a}" if detail and not ok else ""))
     if not ok:
         failed.append(label)
 
@@ -37,7 +37,12 @@ def request(method, path, body=None, headers=None, ip=LAPTOP):
     if ip:
         h["X-Forwarded-For"] = ip
     try:
+        # In one piece: a refusal closes the connection, and a body sent after that would
+        # cost us the answer on some systems
+        c.connect()
+        parts, c.send = [], lambda data: parts.append(data)
         c.request(method, path, body=body, headers=h)
+        c.sock.sendall(b"".join(parts))
         r = c.getresponse()
         return r.status, r.read().decode("utf-8", "replace"), dict(r.getheaders())
     finally:
@@ -156,7 +161,7 @@ def file_names():
     for given, want in (("../../etc/passwd", "passwd"), ("..\\..\\x.bat", "x.bat"), ("C:\\a\\b.txt", "b.txt"),
                         ("con.txt", "_con.txt"), ("-rf", "rf"), ("a\u202egpj.exe", "agpj.exe"), ("a\r\nb.txt", "ab.txt"),
                         ("..", "file"), ("", "file"), ("Zpráva č. 1.md", "Zpráva č. 1.md"), ("x. . ", "x")):
-        check(f"name {given!r}", clean_filename(given) == want, clean_filename(given))
+        check(f"name {given!a}", clean_filename(given) == want, clean_filename(given))
     check("a long name keeps its ending", clean_filename("ž" * 300 + ".md").endswith("ž.md")
           and len(clean_filename("ž" * 300 + ".md").encode()) <= 200)
 
